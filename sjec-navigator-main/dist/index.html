@@ -195,7 +195,7 @@ window.addEventListener('error', function (e) {
   box.hidden = false;
   box.textContent = 'Map error (please screenshot this):\n' + (e.message || e) + (e.error && e.error.stack ? '\n' + e.error.stack.split('\n').slice(0, 4).join('\n') : '');
 });
-</script>
+</script>
 <script>
 document.getElementById('quickDestinations').addEventListener('click', function (event) {
   var button = event.target.closest('button[data-destination]');
