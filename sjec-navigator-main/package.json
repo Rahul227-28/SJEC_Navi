@@ -1,0 +1,20 @@
+{
+  "name": "sjec-campus-navigator",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "SJEC indoor and outdoor campus navigation",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "vite build",
+    "build:campus-data": "node tools/build_sjec_campus.js",
+    "preview": "vite preview --host 127.0.0.1",
+    "test": "node --test"
+  },
+  "devDependencies": {
+    "vite": "^8.4.1"
+  },
+  "engines": {
+    "node": ">=20.19.0"
+  }
+}
