@@ -176,6 +176,132 @@
       }
       return m;
     }
+    function buildAmphitheatre(amphi) {
+      const direction = amphi.stageDir * Math.PI / 180;
+      const facing = [Math.cos(direction), Math.sin(direction)];
+      const stage = [amphi.x - facing[0] * amphi.stageOffset, amphi.y - facing[1] * amphi.stageOffset];
+      const halfSweep = (amphi.arcSpan || 180) * Math.PI / 360;
+      const start = direction - halfSweep, end = direction + halfSweep;
+      const segments = 48;
+      const arcBand = (inner, outer, z, color, tex, arcStart = start, arcEnd = end) => {
+        const pos = [];
+        for (let i = 0; i < segments; i++) {
+          const a0 = arcStart + (arcEnd - arcStart) * i / segments, a1 = arcStart + (arcEnd - arcStart) * (i + 1) / segments;
+          const points = [
+            [stage[0] + inner * Math.cos(a0), stage[1] + inner * Math.sin(a0)],
+            [stage[0] + outer * Math.cos(a0), stage[1] + outer * Math.sin(a0)],
+            [stage[0] + outer * Math.cos(a1), stage[1] + outer * Math.sin(a1)],
+            [stage[0] + inner * Math.cos(a1), stage[1] + inner * Math.sin(a1)],
+          ].map((p) => V(p[0], p[1], z));
+          [0, 1, 2, 0, 2, 3].forEach((index) => pos.push(points[index].x, points[index].y, points[index].z));
+        }
+        const geometry = new T.BufferGeometry();
+        geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+        geometry.computeVertexNormals(); planarUV(geometry);
+        group.add(new T.Mesh(geometry, mat(color, tex, { side: T.DoubleSide })));
+      };
+      const arcWall = (radius, z0, z1, color, arcStart = start, arcEnd = end) => {
+        const pos = [];
+        for (let i = 0; i < segments; i++) {
+          const a0 = arcStart + (arcEnd - arcStart) * i / segments, a1 = arcStart + (arcEnd - arcStart) * (i + 1) / segments;
+          const lower0 = V(stage[0] + radius * Math.cos(a0), stage[1] + radius * Math.sin(a0), z0);
+          const lower1 = V(stage[0] + radius * Math.cos(a1), stage[1] + radius * Math.sin(a1), z0);
+          const upper1 = V(stage[0] + radius * Math.cos(a1), stage[1] + radius * Math.sin(a1), z1);
+          const upper0 = V(stage[0] + radius * Math.cos(a0), stage[1] + radius * Math.sin(a0), z1);
+          [lower0, lower1, upper1, lower0, upper1, upper0].forEach((p) => pos.push(p.x, p.y, p.z));
+        }
+        const geometry = new T.BufferGeometry();
+        geometry.setAttribute('position', new T.Float32BufferAttribute(pos, 3));
+        geometry.computeVertexNormals(); planarUV(geometry);
+        group.add(new T.Mesh(geometry, mat(color, 'concrete', { side: T.DoubleSide })));
+      };
+      const radialWall = (radius0, radius1, angle, z0, z1, color = 0x9a8d7a) => {
+        const x0 = stage[0] + radius0 * Math.cos(angle), y0 = stage[1] + radius0 * Math.sin(angle);
+        const x1 = stage[0] + radius1 * Math.cos(angle), y1 = stage[1] + radius1 * Math.sin(angle);
+        const points = [V(x0, y0, z0), V(x1, y1, z0), V(x1, y1, z1), V(x0, y0, z1)];
+        const geometry = new T.BufferGeometry();
+        geometry.setAttribute('position', new T.Float32BufferAttribute(
+          [points[0], points[1], points[2], points[0], points[2], points[3]].flatMap((p) => [p.x, p.y, p.z]), 3));
+        geometry.computeVertexNormals();
+        group.add(new T.Mesh(geometry, mat(color, 'concrete', { side: T.DoubleSide })));
+      };
+
+      const stageRadius = amphi.stageRadius || 3.4, innerStart = amphi.innerRadius || stageRadius + 1.4;
+      const stageBase = new T.Mesh(new T.CylinderGeometry(stageRadius, stageRadius, 0.22, 48), mat(0x9f9587, 'concrete'));
+      stageBase.position.copy(V(stage[0], stage[1], 0.18)); group.add(stageBase);
+      const stageTop = new T.Mesh(new T.CylinderGeometry(stageRadius * 0.88, stageRadius * 0.88, 0.4, 48), mat(0xbab2a6, 'concrete'));
+      stageTop.position.copy(V(stage[0], stage[1], 0.38)); group.add(stageTop);
+      arcBand(stageRadius + 0.2, innerStart, 0.12, 0x92905e, 'grass');
+
+      const rows = 7, pitch = (amphi.r - innerStart) / rows, tread = pitch * 0.76;
+      let previousOuter = innerStart, previousHeight = 0.12;
+      for (let i = 0; i < rows; i++) {
+        const inner = innerStart + i * pitch, outer = inner + tread, top = 0.34 + i * 0.34;
+        if (inner > previousOuter) arcBand(previousOuter, inner, previousHeight, 0x778451, 'grass');
+        arcWall(inner, previousHeight, top, 0xa59a8a);
+        arcBand(inner, outer - 0.28, top, i % 2 ? 0x7d8c53 : 0x718047, 'grass');
+        arcBand(outer - 0.28, outer, top + 0.04, 0xb9ad9b, 'concrete');
+        radialWall(inner, outer, start, previousHeight, top);
+        radialWall(inner, outer, end, previousHeight, top);
+        previousOuter = outer; previousHeight = top;
+      }
+
+      const boundaryOffset = Number.isFinite(amphi.boundaryOffset) ? amphi.boundaryOffset : 0;
+      const boundaryThickness = amphi.boundaryThickness || 0.7;
+      const boundaryHeight = amphi.boundaryHeight || 1.35;
+      const boundaryRadius = amphi.r + boundaryOffset;
+      const boundaryInner = boundaryRadius - boundaryThickness / 2;
+      const boundaryOuter = boundaryRadius + boundaryThickness / 2;
+      const boundaryBase = 0.06;
+      arcWall(boundaryInner, boundaryBase, boundaryHeight, 0x85847e);
+      arcWall(boundaryOuter, boundaryBase, boundaryHeight, 0x85847e);
+      arcBand(boundaryInner, boundaryOuter, boundaryHeight, 0xa6a49c, 'concrete');
+      radialWall(boundaryInner, boundaryOuter, start, boundaryBase, boundaryHeight, 0x85847e);
+      radialWall(boundaryInner, boundaryOuter, end, boundaryBase, boundaryHeight, 0x85847e);
+    }
+    function buildCompoundWalls(walls) {
+      (walls || []).forEach((wall) => {
+        (wall.paths || []).forEach((path) => {
+          for (let i = 1; i < path.length; i++) {
+            const [x0, y0] = path[i - 1], [x1, y1] = path[i];
+            const dx = x1 - x0, dy = y1 - y0, length = Math.hypot(dx, dy);
+            if (length < 0.1) continue;
+            const width = wall.width || 0.7, height = wall.height || 1.35;
+            const mesh = new T.Mesh(new T.BoxGeometry(length + width * 0.15, height, width),
+              mat(wall.color || 0x85847e, 'concrete'));
+            mesh.position.copy(V((x0 + x1) / 2, (y0 + y1) / 2, height / 2 + 0.06));
+            mesh.rotation.y = Math.atan2(dy, dx);
+            group.add(mesh);
+          }
+        });
+      });
+    }
+    function buildCafeTables(cafe) {
+      const tableTop = mat(0x87583d, 'plaster');
+      const tableBase = mat(0x50493d, 'metal');
+      const chairMaterial = mat(0x8a6547, 'plaster');
+      const canopyColors = [0xc98d68, 0xd8bd79, 0x8dabb0];
+      const place = (geometry, material, x, y, z, rotation = 0) => {
+        const mesh = new T.Mesh(geometry, material);
+        mesh.position.copy(V(x, y, z));
+        mesh.rotation.y = rotation;
+        group.add(mesh);
+      };
+      cafe.tables.forEach(([x, y], i) => {
+        place(new T.CylinderGeometry(0.76, 0.76, 0.16, 20), tableTop, x, y, 0.88);
+        place(new T.CylinderGeometry(0.12, 0.18, 0.72, 10), tableBase, x, y, 0.43);
+        place(new T.CylinderGeometry(0.035, 0.035, 1.35, 8), tableBase, x, y, 1.65);
+        place(new T.CylinderGeometry(0.18, 1.55, 0.32, 12), mat(canopyColors[i % canopyColors.length], 'plaster'), x, y, 2.38);
+        for (let chair = 0; chair < 4; chair++) {
+          const angle = chair * Math.PI / 2;
+          const dx = Math.cos(angle), dy = Math.sin(angle);
+          const seatX = x + dx * 1.28, seatY = y + dy * 1.28;
+          place(new T.BoxGeometry(0.66, 0.12, 0.62), chairMaterial, seatX, seatY, 0.48, -angle);
+          place(new T.BoxGeometry(0.66, 0.68, 0.12), chairMaterial,
+            x + dx * 1.53, y + dy * 1.53, 0.82, -angle - Math.PI / 2);
+        }
+      });
+    }
 
     // ---- terrain ----
     const [bx0, by0, bx1, by1] = D.bounds;
@@ -183,6 +309,8 @@
     const land = new T.Mesh(planarUV(new T.CircleGeometry(R + 1600, 64).rotateX(-Math.PI / 2)), mat(0x9a9886, 'grass'));
     land.position.set(ccx - CX, -0.6, -(ccy - CY)); land.userData.ground = true; group.add(land);
     flatPoly(D.boundary, 0xd9d6c4, -0.35, {}, 'grass');          // campus grounds: patchy lawn and laterite earth
+    if (D.amphi) buildAmphitheatre(D.amphi);
+    buildCompoundWalls(D.compoundWalls);
 
     // ---- roads and paths ----
     D.roads.forEach((r) => {
@@ -192,7 +320,7 @@
     (D.courtAccess || []).forEach((access) => ribbon(access.pts, access.w || 2, 0xa39a8b, 0.06, 'pavers'));
 
     // ---- sports grounds, plazas, courts ----
-    const order = { running_track: 0, football_pitch: 1, plaza_pavement: 0, manicured_lawn: 2, sports_court_apron: 1, basketball_court: 2, volleyball_court: 2, court_marking_zone: 3, court_key_box: 3, court_center_circle: 4, court_circle: 4 };
+    const order = { running_track: 0, football_pitch: 1, plaza_pavement: 0, cafe_terrace: 0, manicured_lawn: 2, sports_court_apron: 1, basketball_court: 2, volleyball_court: 2, court_marking_zone: 3, court_key_box: 3, court_center_circle: 4, court_circle: 4 };
     D.grounds.forEach((g) => {
       const z = 0.12 + (order[g.type] ?? 1) * 0.22;
       if (g.type === 'amphitheatre_steps') { const k = parseInt(g.id.split('-').pop(), 10) || 1; prism(g.poly, 0, 0.35 * (9 - k), g.color === '#22c55e' ? 0xbac79c : 0xbdb6a8, g.color === '#22c55e' ? 'grass' : 'concrete'); return; }
@@ -204,10 +332,11 @@
         statue.position.copy(V(sx, sy, 2.6)); group.add(statue);
         return;
       }
-      const col = { football_pitch: 0x5f7a40, manicured_lawn: 0xc2cfa6, running_track: 0x8a5446, plaza_pavement: 0xa59c88 }[g.type] || new T.Color(g.color).lerp(new T.Color(0x8a8a80), 0.6).offsetHSL(0, -0.15, 0);
-      const tx = { football_pitch: 'pitch', manicured_lawn: 'grass', running_track: 'track', plaza_pavement: 'pavers' }[g.type] || 'concrete';
+      const col = { football_pitch: 0x5f7a40, manicured_lawn: 0xc2cfa6, running_track: 0x8a5446, plaza_pavement: 0xa59c88, cafe_terrace: 0xc6b99f }[g.type] || new T.Color(g.color).lerp(new T.Color(0x8a8a80), 0.6).offsetHSL(0, -0.15, 0);
+      const tx = { football_pitch: 'pitch', manicured_lawn: 'grass', running_track: 'track', plaza_pavement: 'pavers', cafe_terrace: 'pavers' }[g.type] || 'concrete';
       flatPoly(g.poly, col, z, {}, tx);
     });
+    if (D.cafe) buildCafeTables({ tables: [...D.cafe.tables, ...(D.seatingModels || [])] });
     if (D.courtApron) flatPoly(D.courtApron, 0x4b5358, 0.1, {}, 'asphalt');
     (D.courts || []).forEach((court) => {
       const [cx, cy] = court.center, halfL = court.length / 2, halfW = court.width / 2;
@@ -376,8 +505,94 @@
     const terracotta = (c, k = 0) => new T.Color(c).lerp(new T.Color(0x84503f), 0.8).offsetHSL((k - 0.5) * 0.02, -0.12 + k * 0.05, -0.06 + k * 0.05);   // weathered Mangalore clay tiles
     const sage = (c, k = 0) => new T.Color(c).lerp(new T.Color(0x9a8c68), 0.75).offsetHSL((k - 0.5) * 0.02, -0.04, -0.14 + k * 0.06);
     const winSpots = [], pickables = [];
+    function buildParkingModel(building) {
+      if (building.poly.length !== 4) throw new Error('Student Parking must have a four-sided mapped footprint.');
+      const [a, b, c, d] = building.poly;
+      const center = centroid(building.poly);
+      const shortVector = [b[0] - a[0], b[1] - a[1]];
+      const shortLength = Math.hypot(shortVector[0], shortVector[1]);
+      const shortAxis = [shortVector[0] / shortLength, shortVector[1] / shortLength];
+      const longVector = [c[0] - b[0], c[1] - b[1]];
+      const longLength = Math.hypot(longVector[0], longVector[1]);
+      const longAxis = [longVector[0] / longLength, longVector[1] / longLength];
+      const surface = flatPoly(building.poly, 0x55585a, 0.12, {}, 'asphalt');
+      surface.userData.building = building.id;
+      pickables.push(surface);
+
+      const edgeInset = 0.7;
+      const boundary = [a, b, c, d, a].map(([x, y]) => [x, y]);
+      for (let i = 1; i < boundary.length; i++) ribbon([boundary[i - 1], boundary[i]], 0.16, 0xcac6bc, 0.2, 'concrete');
+      [-9, -3, 3, 9].forEach((offset) => {
+        const start = [
+          center[0] + longAxis[0] * offset - shortAxis[0] * (shortLength / 2 - edgeInset),
+          center[1] + longAxis[1] * offset - shortAxis[1] * (shortLength / 2 - edgeInset),
+        ];
+        const end = [
+          center[0] + longAxis[0] * offset + shortAxis[0] * (shortLength / 2 - edgeInset),
+          center[1] + longAxis[1] * offset + shortAxis[1] * (shortLength / 2 - edgeInset),
+        ];
+        ribbon([start, end], 0.1, 0xf1eee4, 0.21);
+      });
+
+      const place = (mesh, x, y, angle) => {
+        mesh.position.copy(V(x, y, 0.22));
+        mesh.rotation.y = -angle;
+        mesh.userData.parkingVehicle = true;
+        group.add(mesh);
+      };
+      const car = new T.Group();
+      const carBody = mat(0xe8ebed, 'plaster');
+      const carGlass = mat(0x263743, 'metal');
+      const tire = mat(0x1b1d20);
+      const body = new T.Mesh(new T.BoxGeometry(4.0, 0.82, 1.82), carBody);
+      body.position.y = 0.87; car.add(body);
+      const cabin = new T.Mesh(new T.BoxGeometry(2.05, 0.78, 1.46), carGlass);
+      cabin.position.set(-0.15, 1.58, 0); car.add(cabin);
+      const roof = new T.Mesh(new T.BoxGeometry(1.35, 0.12, 1.5), carBody);
+      roof.position.set(-0.2, 1.99, 0); car.add(roof);
+      const wheel = new T.CylinderGeometry(0.34, 0.34, 0.18, 12);
+      wheel.rotateX(Math.PI / 2);
+      [[-1.22, -0.84], [-1.22, 0.84], [1.22, -0.84], [1.22, 0.84]].forEach(([x, z]) => {
+        const mesh = new T.Mesh(wheel, tire);
+        mesh.position.set(x, 0.39, z); car.add(mesh);
+      });
+      const carX = center[0] - longAxis[0] * 9;
+      const carY = center[1] - longAxis[1] * 9;
+      place(car, carX, carY, Math.atan2(shortAxis[1], shortAxis[0]));
+
+      const scooterAt = (offset, lateral, color) => {
+        const scooter = new T.Group();
+        const paint = mat(color, 'plaster');
+        const wheelGeo = new T.CylinderGeometry(0.25, 0.25, 0.14, 12);
+        wheelGeo.rotateX(Math.PI / 2);
+        [-0.68, 0.68].forEach((x) => {
+          const mesh = new T.Mesh(wheelGeo, tire);
+          mesh.position.set(x, 0.27, 0); scooter.add(mesh);
+        });
+        const footboard = new T.Mesh(new T.BoxGeometry(0.72, 0.12, 0.32), mat(0x50565a, 'metal'));
+        footboard.position.set(0, 0.48, 0); scooter.add(footboard);
+        const front = new T.Mesh(new T.BoxGeometry(0.4, 0.58, 0.38), paint);
+        front.position.set(0.45, 0.75, 0); scooter.add(front);
+        const seat = new T.Mesh(new T.BoxGeometry(0.52, 0.13, 0.34), mat(0x202329));
+        seat.position.set(-0.2, 0.97, 0); scooter.add(seat);
+        const handle = new T.Mesh(new T.BoxGeometry(0.68, 0.06, 0.06), mat(0x50565a, 'metal'));
+        handle.position.set(0.52, 1.1, 0); scooter.add(handle);
+        const x = center[0] + longAxis[0] * offset + shortAxis[0] * lateral;
+        const y = center[1] + longAxis[1] * offset + shortAxis[1] * lateral;
+        scooter.scale.setScalar(1.25);
+        place(scooter, x, y, Math.atan2(shortAxis[1], shortAxis[0]));
+      };
+      scooterAt(9, -2.4, 0x1d8fc2);
+      scooterAt(9, 2.4, 0xe2a63b);
+    }
     D.buildings.forEach((b) => {
       if (b.id === D.host && !opt.drawHost) return;   // Block 3 itself is drawn by app.js on the single-block page
+      if (b.cat === 'parking') {
+        buildParkingModel(b);
+        const [x, y] = b.labelAt || centroid(b.poly);
+        labels.push({ id: b.id, name: b.name, short: b.short, cat: b.cat, x, y, z: 3.2 });
+        return;
+      }
       const blockId = (opt.blockOf || {})[b.id] || null;
       const H = b.h, lv = Math.max(1, b.levels), fh = Math.min(3.6, (H - 1.2) / lv);
       const bk = ((b.id.length * 7919 + b.id.charCodeAt(b.id.length - 1) * 31) % 100) / 100;   // stable per-building variation
@@ -406,7 +621,13 @@
       // roof
       const parts = roofParts[b.id];
       if (parts && !isFlat) {
-        parts.forEach((r, i) => { const convex = r.poly.length <= 6; hipRoof(r.poly, r.base, r.h + (r.h - r.base) * (convex ? 0.6 : 0.2), terracotta(r.color, bk), convex ? 0.45 : 0.82, i === 0 ? 0.9 : 0.4); });
+        const metalRoof = b.roof === 'gabled_metal';
+        parts.forEach((r, i) => {
+          const convex = r.poly.length <= 6;
+          const roofColor = metalRoof ? new T.Color(r.color) : terracotta(r.color, bk);
+          hipRoof(r.poly, r.base, r.h + (r.h - r.base) * (convex ? 0.6 : 0.2),
+            roofColor, convex ? 0.45 : 0.82, i === 0 ? 0.9 : 0.4, metalRoof ? 'metal' : 'tiles');
+        });
         // cover any part of the footprint not under a roof part with a low slab
         prism(b.poly, bodyTop - 0.05, bodyTop + 0.35, wall.clone().offsetHSL(0, 0, -0.06), 'concrete');
       } else if (!isFlat) {
@@ -433,7 +654,7 @@
         const beam = new T.Mesh(new T.BoxGeometry(0.8, 1.1, 19.5), gm); beam.position.copy(V(G.at[0], G.at[1], 8.6)); beam.rotation.y = Math.atan2(uy, ux); group.add(beam);
       }
       const top = isFlat ? H + 1 : H + 3;
-      const labelAt = b.id === 'bldg-main-gate' && b.gate ? b.gate.at : centroid(b.poly);
+      const labelAt = b.id === 'bldg-main-gate' && b.gate ? b.gate.at : b.labelAt || centroid(b.poly);
       labels.push({ id: b.id, name: b.name, short: b.short, cat: b.cat, x: labelAt[0], y: labelAt[1], z: top + (b.id === 'bldg-chapel' ? 14 : 2) });
     });
     // instanced windows: dark glass with a light frame and a sunshade lip above, like the real blocks

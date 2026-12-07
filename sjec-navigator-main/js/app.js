@@ -5,8 +5,6 @@
   const BR = B.brand || {};
   const g = NG.build(B);
   const H = B.FLOOR_HEIGHT;
-  const studentParking = B.floors.flatMap((floor) => floor.rooms).find((room) => room.id === 'G-STUDENT-PARKING');
-  const parkingArea = studentParking ? studentParking.parkingArea : null;
   const $ = (id) => document.getElementById(id);
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
 
@@ -402,7 +400,7 @@
     if (B.blocks && !OD) return buildCampusShell();
     if (CAMPUS_OD) {
       const blockOf = {}; B.blocks.forEach((bk) => { if (bk.osm) blockOf[bk.osm] = bk.id; });
-      OUT = window.Outdoor.build(OD, { CX, CY, drawHost: true, blockOf, parkingArea });
+      OUT = window.Outdoor.build(OD, { CX, CY, drawHost: true, blockOf });
       shell.add(OUT.group);
       renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
       scene.userData.fog = new THREE.Fog(new THREE.Color(0xdbeaf5), 300, 1350);
@@ -511,7 +509,7 @@
     shell.children.forEach((o) => { o.userData.host = true; });
     if (OD) {
       // the rest of the campus, built from OpenStreetMap footprints, lined up with this block
-      OUT = window.Outdoor.build(OD, { CX, CY, parkingArea });
+      OUT = window.Outdoor.build(OD, { CX, CY });
       shell.add(OUT.group);
       removeOutdoorSky();
       renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap; renderer.shadowMap.autoUpdate = false;
@@ -891,24 +889,39 @@
         const L = OUT.labels.find((l) => l.id === bk.osm);
         const x = L ? L.x : bk.rect[0] + bk.rect[2] / 2, y = L ? L.y : bk.rect[1] + bk.rect[3] / 2, z = L ? L.z : 10;
         const minor = /RESIDENCE|SUBSTATION|DEPOT|PARKINGPAVILION|SCHOLARS/.test(bk.id);
-        pills.push({ html: bk.indoor ? `<b style="background:#0f8b8d;box-shadow:0 0 0 1px #0f8b8d">${bk.badge || ''}</b>${bk.name}` : bk.short, x, y, z: bk.indoor ? B.floors.length * H + 8 : z, bk, prio: bk.indoor ? 100 : minor ? 1 : 10, small: minor });
+        const cafeShop = bk.id === 'LASSICORNER' || bk.id === 'CASTLECAFE';
+        const label = bk.id === 'LASSICORNER' ? 'Cafe Inside Campus' : bk.short;
+        pills.push({ html: bk.indoor ? `<b style="background:#0f8b8d;box-shadow:0 0 0 1px #0f8b8d">${bk.badge || ''}</b>${bk.name}` : label, x, y, z: bk.indoor ? B.floors.length * H + 8 : z, bk, prio: bk.indoor ? 100 : cafeShop ? 60 : minor ? 1 : 10, must: cafeShop, small: minor });
       });
       B.floors[0].rooms.filter((r) => !r.block && r.id !== 'G-JOSARENA').forEach((r) => {
-        const parking = r.id === 'G-STUDENT-PARKING';
         const court = OD && (OD.courts || []).find((item) => item.id === r.id);
+        const cafeArea = r.id === 'G-CAFE-LOUNGE';
+        const cafeLabel = cafeArea && OD && OD.cafe && OD.cafe.labelAt;
         const selected = state.to && state.to.id === r.id;
         pills.push({
-          html: parking ? '<b>P</b>Student Parking' : r.name,
-          x: court ? court.center[0] : r.rect[0] + r.rect[2] / 2,
-          y: court ? court.center[1] + court.width / 2 + 1.5 : r.rect[1] + r.rect[3] / 2,
+          html: r.name,
+          x: cafeLabel ? cafeLabel[0] : court ? court.center[0] : r.rect[0] + r.rect[2] / 2,
+          y: cafeLabel ? cafeLabel[1] : court ? court.center[1] + court.width / 2 + 1.5 : r.rect[1] + r.rect[3] / 2,
           offsetY: court ? (court.id === 'G-THROWBALL' ? 28 : -28) : 0,
-          z: r.id === 'G-JOSARENA' ? 5 : 1.5,
-          small: !parking && !court,
-          prio: selected ? 1e6 : court ? 30 : parking ? 20 : 2,
-          must: selected || !!court,
+          z: cafeArea ? 3.2 : r.id === 'G-JOSARENA' ? 5 : 1.5,
+          small: !court,
+          prio: selected ? 1e6 : cafeArea ? 50 : court ? 30 : 2,
+          must: selected || cafeArea || !!court,
           room: r.id,
         });
       });
+      const amphitheatre = byId.get('G-JOSARENA');
+      if (amphitheatre && OD && OD.amphi) {
+        pills.push({
+          html: amphitheatre.name,
+          x: OD.amphi.x + (OD.amphi.stageOffset || 0) / 2,
+          y: OD.amphi.y,
+          z: 4.5,
+          prio: 40,
+          must: true,
+          room: amphitheatre.id,
+        });
+      }
       pills.forEach((pl) => {
         const d = document.createElement('div');
         d.className = 'lbl pill' + (pl.small ? ' small' : '') + (pl.bk && pl.bk.indoor ? ' blockpill' : ' tappill');
@@ -929,11 +942,14 @@
         return { html: `<b style="background:${bc};box-shadow:0 0 0 1px ${bc}">${bk.badge || ''}</b>${bk.name}`, x: bk.rect[0] + bk.rect[2] / 2, y: bk.rect[1] + bk.rect[3] / 2, z: above * H + 6, block: bk.id };
       });
       B.floors[gi0].rooms.filter((r) => !r.block && r.id !== 'G-JOSARENA').forEach((r) => pills.push({ html: r.type === 'gate' ? 'Main Entrance' : r.name, x: r.rect[0] + r.rect[2] / 2, y: r.type === 'gate' ? r.rect[1] - 3 : r.rect[1] + r.rect[3] / 2, z: r.type === 'gate' ? 0 : 3, small: r.type !== 'gate', id: r.id }));
+      const amphitheatre = byId.get('G-JOSARENA');
+      if (amphitheatre && OD && OD.amphi) pills.push({ html: amphitheatre.name, x: OD.amphi.x + (OD.amphi.stageOffset || 0) / 2, y: OD.amphi.y, z: 4.5, room: amphitheatre.id });
       pills.forEach((pl) => {
         const d = document.createElement('div');
         d.className = 'lbl pill' + (pl.small ? ' small' : '') + (pl.block ? ' blockpill' : '');
         d.innerHTML = pl.html;
         if (pl.block) d.onclick = (e) => { e.stopPropagation(); state.focusBlock = pl.block; state.focusPoint = null; state.outside = false; state.all = false; state.floor = 'G'; refreshView(true); };
+        else if (pl.room) d.onclick = (e) => { e.stopPropagation(); const p = byId.get(pl.room); if (p) showPlaceCard(p); };
         labelsEl.appendChild(d);
         addLabelNode({ el: d, prio: pl.block ? 100 : 1, must: !!pl.block }, new THREE.Vector3(pl.x - CX, pl.z, -(pl.y - CY)));
       });
@@ -947,11 +963,14 @@
       OUT.labels.filter((l) => l.id in MAIN).forEach((l) => pills.push({ html: nice[l.id] || l.short, x: l.x, y: l.y, z: l.z, small: !MAIN[l.id] }));
       const mid = (poly) => poly.reduce((a, p) => [a[0] + p[0] / poly.length, a[1] + p[1] / poly.length], [0, 0]);
       const g = OD.grounds.find((x) => x.type === 'football_pitch'); if (g) { const c = mid(g.poly); pills.push({ html: 'Sports Ground', x: c[0], y: c[1], z: 1, small: true }); }
+      const amphitheatre = byId.get('G-JOSARENA');
+      if (amphitheatre && OD.amphi) pills.push({ html: amphitheatre.name, x: OD.amphi.x + (OD.amphi.stageOffset || 0) / 2, y: OD.amphi.y, z: 4.5, room: amphitheatre.id });
       pills.forEach((pl) => {
         const d = document.createElement('div');
         d.className = 'lbl pill' + (pl.small ? ' small' : '') + (pl.host ? ' blockpill' : '');
         d.innerHTML = pl.html;
         if (pl.host) d.onclick = (e) => { e.stopPropagation(); state.outside = false; state.all = false; refreshView(true); };
+        else if (pl.room) d.onclick = (e) => { e.stopPropagation(); const p = byId.get(pl.room); if (p) showPlaceCard(p); };
         labelsEl.appendChild(d);
         addLabelNode({ el: d, prio: pl.host ? 100 : pl.small ? 1 : 10, must: !!pl.host }, new THREE.Vector3(pl.x - CX, pl.z, -(pl.y - CY)));
       });

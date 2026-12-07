@@ -52,12 +52,58 @@ def T(p):  # metres (OSM frame) -> Block 3 frame
     return (round(x * cs - y * sn + B3.centroid.x, 2), round(x * sn + y * cs + B3.centroid.y, 2))
 def Tr(geom): return [T(p) for p in ring(geom)]
 def Tl(geom): return [T(m(p)) for p in geom['coordinates']]
+SUBSTATION_FEATURE = next(f for f in buildings if f['properties']['id'] == 'bldg-substation')
+DEPOT_FEATURE = next(f for f in buildings if f['properties']['id'] == 'bldg-depot')
+SUBSTATION_SITE = Polygon(Tr(SUBSTATION_FEATURE['geometry'])).centroid
+DEPOT_SOURCE_CENTRE = Polygon(Tr(DEPOT_FEATURE['geometry'])).centroid
+DEPOT_SCALE = 0.78
+
+def relocate_depot(poly):
+    # Keep the depot model within the former Substation footprint.
+    scaled = affinity.scale(Polygon(poly), xfact=DEPOT_SCALE, yfact=DEPOT_SCALE,
+                            origin=DEPOT_SOURCE_CENTRE)
+    moved = affinity.translate(scaled, xoff=SUBSTATION_SITE.x - DEPOT_SOURCE_CENTRE.x,
+                               yoff=SUBSTATION_SITE.y - DEPOT_SOURCE_CENTRE.y)
+    return [[round(x, 2), round(y, 2)] for x, y in list(moved.exterior.coords)[:-1]]
+
+def split_depot(poly):
+    a, b, c, d = poly
+    midpoint_ab = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]
+    midpoint_cd = [(c[0] + d[0]) / 2, (c[1] + d[1]) / 2]
+    parking = [[*a], midpoint_ab, midpoint_cd, [*d]]
+    substation = [midpoint_ab, [*b], [*c], midpoint_cd]
+    return parking, substation
+
+def exterior_label(poly, site, offset=6.0):
+    centre = Polygon(poly).centroid
+    dx, dy = centre.x - site.x, centre.y - site.y
+    distance = math.hypot(dx, dy) or 1
+    return [round(centre.x + dx / distance * offset, 2),
+            round(centre.y + dy / distance * offset, 2)]
+
 print(f'AB-III fit: rotate {ANG:.1f} deg, overlap IoU {IOU:.2f}, footprint area OSM {A.area:.0f} m2 vs plan {B3.area:.0f} m2')
 
-out = {'host': 'bldg-ab3', 'buildings': [], 'roofs': [], 'grounds': [], 'roads': [], 'marks': [], 'boundary': [], 'trees': [], 'palms': [], 'courts': [], 'courtApron': [], 'courtAccess': []}
+out = {'host': 'bldg-ab3', 'buildings': [], 'roofs': [], 'grounds': [], 'roads': [], 'marks': [], 'boundary': [], 'trees': [], 'palms': [], 'courts': [], 'courtApron': [], 'courtAccess': [], 'compoundWalls': []}
 blocked = []
 for f in buildings:
-    p = f['properties']; poly = Tr(f['geometry'])
+    p = f['properties']
+    if p['id'] in ('bldg-canteen', 'bldg-substation'):
+        continue
+    poly = Tr(f['geometry'])
+    if p['id'] == 'bldg-depot':
+        relocated_poly = relocate_depot(poly)
+        parking_poly, substation_poly = split_depot(relocated_poly)
+        site = Polygon(relocated_poly).centroid
+        out['buildings'].append({'id': 'bldg-student-parking', 'name': 'Student Parking',
+                                 'short': 'Student Parking', 'cat': 'parking', 'levels': 1, 'h': 0.1,
+                                 'roof': 'flat', 'wall': '#8d9292', 'roofColor': '#55585a',
+                                 'poly': parking_poly, 'labelAt': exterior_label(parking_poly, site)})
+        out['buildings'].append({'id': 'bldg-substation', 'name': 'Substation',
+                                 'short': 'Substation', 'cat': 'utility', 'levels': 1, 'h': 6.4,
+                                 'roof': 'gabled_metal', 'wall': '#9da3a3', 'roofColor': '#1e293b',
+                                 'poly': substation_poly, 'labelAt': exterior_label(substation_poly, site)})
+        blocked.extend([Polygon(parking_poly).buffer(16), Polygon(substation_poly).buffer(16)])
+        continue
     if poly[0] == poly[-1]: poly = poly[:-1]
     out['buildings'].append({'id': p['id'], 'name': p['name'], 'short': p['short_code'], 'cat': p['category'], 'levels': p['levels'], 'h': p['height'],
                              'roof': p['roof_shape'], 'wall': p['wall_color'], 'roofColor': p['roof_color'], 'poly': poly})
@@ -68,8 +114,6 @@ for f in buildings:
 for b in out['buildings']:
     if b['id'] == 'bldg-main-gate':
         b.update({'id': 'bldg-canteen-main', 'name': 'Canteen', 'short': 'CANTEEN', 'cat': 'amenity', 'levels': 1, 'h': 5.5, 'roof': 'gabled', 'wall': '#c9b98f', 'roofColor': '#852b1b'})
-    elif b['id'] == 'bldg-canteen':
-        b.update({'short': 'FOODCOURT'})
 GATE_AT, GATE_DIR = (-191.25, 145.90), (-0.86, 0.51)   # mapped junction; direction of the campus access road
 ux, uy = GATE_DIR; nx, ny = -uy, ux
 kiosk = [(GATE_AT[0] + ux * a + nx * c, GATE_AT[1] + uy * a + ny * c) for a, c in ((-2, -10.5), (2, -10.5), (2, -6.5), (-2, -6.5))]
@@ -114,14 +158,95 @@ blocked.append(Point(*CAN_AT).buffer(14))
 print('canara bank at', [round(v, 1) for v in CAN_AT])
 print('bank at', [round(v, 1) for v in BANK_AT])
 for f in roofs:
-    p = f['properties']; poly = Tr(f['geometry'])
+    p = f['properties']
+    if p['building_id'] in ('bldg-canteen', 'bldg-substation'):
+        continue
+    poly = Tr(f['geometry'])
+    if p['building_id'] == 'bldg-depot':
+        _, substation_poly = split_depot(relocate_depot(Tr(f['geometry'])))
+        poly = Tr(f['geometry'])
+        if poly[0] == poly[-1]: poly = poly[:-1]
+        roof = Polygon(relocate_depot(poly)).intersection(Polygon(substation_poly))
+        if roof.is_empty or roof.geom_type != 'Polygon':
+            raise RuntimeError('Unable to fit the Substation roof to its section')
+        poly = [[round(x, 2), round(y, 2)] for x, y in list(roof.exterior.coords)[:-1]]
+        building_id = 'bldg-substation'
+    else:
+        building_id = p['building_id']
     if poly[0] == poly[-1]: poly = poly[:-1]
-    out['roofs'].append({'b': p['building_id'], 'base': p['base_height'], 'h': p['height'], 'color': p['roof_color'], 'name': p['name'], 'poly': poly})
-# Josarena is drawn from parameters because the OSM outline is misplaced. The exact map-centre
-# reflection overlaps existing facilities, so keep the original X on the verified clear south side.
-AMPHI = {'x': 46.0, 'y': -53.75, 'r': 25.0, 'stageDir': 225.0, 'entryOffset': [-4.23, 28.69]}
-blocked.append(Point(AMPHI['x'], AMPHI['y']).buffer(AMPHI['r'] + 5))
+    out['roofs'].append({'b': building_id, 'base': p['base_height'], 'h': p['height'], 'color': p['roof_color'], 'name': p['name'], 'poly': poly})
+# Josarena is drawn from parameters because the OSM outline is misplaced. Place the seating beside
+# the chapel wall, with the stage on the east side facing Bethania across the campus road.
+AMPHI = {'x': 18.0, 'y': 139.0, 'r': 38.0, 'stageDir': 170.0, 'stageOffset': 6.0,
+         'arcSpan': 90.0, 'stageRadius': 3.4, 'innerRadius': 4.8,
+         'entryOffset': [-35.0, -12.0],
+         'accessPath': [[-27.0, 114.5], [-23.0, 119.5], [-20.0, 123.5]],
+         'boundaryOffset': 0.0,
+         'boundaryThickness': 0.7, 'boundaryHeight': 1.35}
+_amphi_direction = math.radians(AMPHI['stageDir'])
+_amphi_stage = (AMPHI['x'] - math.cos(_amphi_direction) * AMPHI['stageOffset'],
+                AMPHI['y'] - math.sin(_amphi_direction) * AMPHI['stageOffset'])
+_amphi_boundary_start = _amphi_direction - math.radians(AMPHI['arcSpan']) / 2
+AMPHI_BOUNDARY_JOIN = [round(_amphi_stage[0] + AMPHI['r'] * math.cos(_amphi_boundary_start), 2),
+                       round(_amphi_stage[1] + AMPHI['r'] * math.sin(_amphi_boundary_start), 2)]
+COMPOUND_WALLS = [
+    {'id': 'cafe-compound-perimeter', 'width': 0.7, 'height': 1.35, 'color': '#85847e',
+     'paths': [{'pts': [[69.52, 130.46], [66.97, 137.19], [64.33, 144.62], [61.42, 151.32],
+                        [60.16, 158.05], [61.39, 164.54], [61.36, 168.56], [59.82, 170.56],
+                        [54.13, 172.19], [50.03, 175.76], [44.65, 179.37], [37.91, 181.68],
+                        [28.37, 182.24], [19.93, 182.53], [12.51, 179.93], [5.91, 175.25]],
+                'offset': 4.5, 'side': 'left', 'gapAt': [56.08, 160.68], 'gapWidth': 4.0},
+               {'pts': [[8.51, 171.58], AMPHI_BOUNDARY_JOIN]}]},
+]
+blocked.append(Point(AMPHI['x'], AMPHI['y']).buffer(AMPHI['r'] + AMPHI['stageOffset'] + 5))
 out['amphi'] = AMPHI
+SHOP_AT = (50.0, 159.0)
+SHOP_WIDTH, SHOP_DEPTH = 5.0, 3.4
+SHOP_ANGLE = math.radians(AMPHI['stageDir'] + 90)
+shop_poly = [[round(SHOP_AT[0] + u * math.cos(SHOP_ANGLE) - v * math.sin(SHOP_ANGLE), 2),
+              round(SHOP_AT[1] + u * math.sin(SHOP_ANGLE) + v * math.cos(SHOP_ANGLE), 2)]
+             for u, v in ((-SHOP_WIDTH / 2, -SHOP_DEPTH / 2), (SHOP_WIDTH / 2, -SHOP_DEPTH / 2),
+                          (SHOP_WIDTH / 2, SHOP_DEPTH / 2), (-SHOP_WIDTH / 2, SHOP_DEPTH / 2))]
+shop_entry = [round((shop_poly[2][0] + shop_poly[3][0]) / 2, 2),
+              round((shop_poly[2][1] + shop_poly[3][1]) / 2, 2)]
+out['lassi'] = {'entry': shop_entry, 'accessPoint': [62.36, 163.5]}
+out['buildings'].append({'id': 'bldg-lassi-corner', 'name': 'Lassi Corner', 'short': 'Lassi Corner',
+                         'cat': 'amenity', 'levels': 1, 'h': 3.8, 'roof': 'gabled',
+                         'wall': '#e5c992', 'roofColor': '#852b1b', 'poly': shop_poly})
+blocked.append(Polygon(shop_poly).buffer(3))
+CASTLE_AT = (52.37, 103.25)
+CASTLE_WIDTH, CASTLE_DEPTH = 6.5, 3.4
+CASTLE_ANGLE = math.radians(45)
+castle_poly = [[round(CASTLE_AT[0] + x * math.cos(CASTLE_ANGLE) - y * math.sin(CASTLE_ANGLE), 2),
+                round(CASTLE_AT[1] + x * math.sin(CASTLE_ANGLE) + y * math.cos(CASTLE_ANGLE), 2)]
+               for x, y in ((-CASTLE_WIDTH / 2, -CASTLE_DEPTH / 2), (CASTLE_WIDTH / 2, -CASTLE_DEPTH / 2),
+                            (CASTLE_WIDTH / 2, CASTLE_DEPTH / 2), (-CASTLE_WIDTH / 2, CASTLE_DEPTH / 2))]
+castle_entry = [round((castle_poly[2][0] + castle_poly[3][0]) / 2, 2),
+                round((castle_poly[2][1] + castle_poly[3][1]) / 2, 2)]
+out['castle'] = {'entry': castle_entry, 'entryEdge': 2, 'accessPoint': [49.16, 108.51]}
+out['buildings'].append({'id': 'bldg-castle-cafe', 'name': 'Castle Cafe', 'short': 'Castle Cafe',
+                         'cat': 'amenity', 'levels': 1, 'h': 3.8, 'roof': 'gabled',
+                         'wall': '#dfcba1', 'roofColor': '#852b1b', 'poly': castle_poly})
+blocked.append(Polygon(castle_poly).buffer(3))
+CAFE_TERRACE_CENTER = (62.92, 111.49)
+CAFE_TERRACE_WIDTH, CAFE_TERRACE_DEPTH = 16.0, 6.0
+CAFE_TERRACE_ANGLE = math.radians(30)
+CAFE_TERRACE = [[round(CAFE_TERRACE_CENTER[0] + u * math.cos(CAFE_TERRACE_ANGLE) - v * math.sin(CAFE_TERRACE_ANGLE), 2),
+                 round(CAFE_TERRACE_CENTER[1] + u * math.sin(CAFE_TERRACE_ANGLE) + v * math.cos(CAFE_TERRACE_ANGLE), 2)]
+                for u, v in ((-CAFE_TERRACE_WIDTH / 2, -CAFE_TERRACE_DEPTH / 2),
+                             (CAFE_TERRACE_WIDTH / 2, -CAFE_TERRACE_DEPTH / 2),
+                             (CAFE_TERRACE_WIDTH / 2, CAFE_TERRACE_DEPTH / 2),
+                             (-CAFE_TERRACE_WIDTH / 2, CAFE_TERRACE_DEPTH / 2))]
+out['grounds'].append({'id': 'plaza-cafe-terrace', 'type': 'cafe_terrace', 'color': '#c6b99f', 'poly': CAFE_TERRACE})
+CAFE_ENTRY = [round((CAFE_TERRACE[1][0] + CAFE_TERRACE[2][0]) / 2, 2),
+              round((CAFE_TERRACE[1][1] + CAFE_TERRACE[2][1]) / 2, 2)]
+CAFE_TABLES = [[round(CAFE_TERRACE_CENTER[0] + offset * math.cos(CAFE_TERRACE_ANGLE), 2),
+                round(CAFE_TERRACE_CENTER[1] + offset * math.sin(CAFE_TERRACE_ANGLE), 2)]
+               for offset in (-4.5, 0, 4.5)]
+out['cafe'] = {'entry': CAFE_ENTRY, 'labelAt': list(CAFE_TERRACE_CENTER), 'accessPoint': [72.0, 126.0],
+               'tables': CAFE_TABLES}
+out['seatingModels'] = [[52.4, 139.0], [35.1, 140.6], [20.4, 123.1]]
+blocked.append(Polygon(CAFE_TERRACE).buffer(2.2))
 for f in grounds:
     p = f['properties']; poly = Tr(f['geometry'])
     if p['id'].startswith('josarena'): continue
@@ -159,6 +284,55 @@ WIDTH = {'primary': 8, 'secondary': 7, 'tertiary': 7, 'residential': 6.5, 'uncla
 CLIP = None
 _tr = next((g for g in grounds if g['properties']['type'] == 'running_track'), None)
 TRACK = Polygon(Tr(_tr['geometry'])) if _tr else None
+AMPHI_ROAD_BYPASS = [[-15.0, 175.0], [-1.0, 181.5], [34.0, 185.0], [60.0, 170.0], [68.0, 148.0], [72.0, 126.0]]
+CAFE_TO_AB4_ROAD = [[42.33, 109.37], [48.0, 110.0], [55.0, 101.0], [66.0, 88.0], [77.01, 74.43]]
+AB4_ENTRANCE_WALKWAY = [[17.11, 65.13], [11.43, 66.31]]
+MARKED_GREY_ROAD = [[72.0, 126.0], [73.96, 116.32], [75.97, 106.44]]
+MARKED_BLACK_ROAD = [[71.51, 128.71], [93.0, 105.77]]
+DEPOT_ACCESS_ROAD = [[34.0, 185.0], [34.0, 226.0], [34.0, 234.0], [-10.0, 241.0], [-10.0, 284.0]]
+DEPOT_DOOR_ACCESS = [[-10.0, 268.31], [4.4, 268.31]]
+BLUE_ROAD_PATCH = [[-15.0, 175.0], [-1.0, 181.5], [14.6, 184.0]]
+RED_ROAD_MARKERS = [(113.81, 240.96), (85.7, 281.26)]
+MARKED_TREE = Point(68.4, 116.6)
+ORANGE_ROAD_REMOVAL_AREA = Polygon([
+    [78.03, 102.93], [80.59, 96.0], [82.01, 85.33], [81.6, 78.22],
+    [78.23, 74.18], [74.98, 76.63], [74.7, 83.22], [70.88, 88.42],
+    [65.2, 91.88], [57.82, 95.21], [54.45, 99.19], [50.06, 102.37],
+    [45.68, 103.56], [47.61, 107.46], [51.41, 110.05], [56.43, 111.75],
+    [61.25, 110.84], [65.01, 109.2], [69.48, 106.34], [74.59, 106.82],
+])
+PURPLE_ROAD_REMOVAL_AREA = Polygon([
+    [72.7, 96.66], [77.53, 94.05], [80.09, 89.51], [81.08, 83.79],
+    [81.3, 78.68], [77.88, 74.07], [71.94, 72.06], [65.29, 71.59],
+    [59.48, 72.01], [54.35, 75.67], [51.95, 80.42], [51.84, 85.51],
+    [53.76, 90.38], [58.49, 94.26], [64.51, 96.75], [70.07, 97.06],
+])
+RED_ROAD_REMOVAL_AREA = Polygon([
+    [81.52, 96.61], [77.67, 96.46], [73.0, 98.05], [68.64, 99.67],
+    [65.19, 102.62], [64.15, 106.15], [68.56, 108.8], [67.95, 117.56],
+    [69.48, 118.96], [73.82, 115.2], [76.75, 117.37], [81.14, 114.53],
+    [85.3, 111.37], [87.9, 108.01], [87.63, 103.41], [85.96, 98.04],
+])
+PURPLE_AREA_TREES = [[77.5, 88.5, 1.1, 2], [73.5, 81.0, 1.15, 0],
+                     [57.5, 92.0, 1.0, 1], [68.0, 88.0, 1.1, 3]]
+AMPHI_FOREGROUND_TREES = [[21.0, 162.5, 1.15, 2], [15.0, 158.0, 1.0, 0],
+                          [28.0, 165.5, 1.1, 1], [14.0, 165.5, 1.05, 3],
+                          [27.0, 158.0, 1.0, 2], [22.0, 170.0, 1.12, 0]]
+amphi_road_rerouted = False
+green_road_removed = False
+red_forest_road_removed = False
+
+def append_road(road):
+    line = LineString(road['pts'])
+    blocked.append(line.buffer(road['w'] / 2 + 2))
+    remaining = line.difference(ORANGE_ROAD_REMOVAL_AREA).difference(PURPLE_ROAD_REMOVAL_AREA).difference(RED_ROAD_REMOVAL_AREA)
+    parts = list(remaining.geoms) if hasattr(remaining, 'geoms') else [remaining]
+    for part in parts:
+        if part.geom_type != 'LineString' or part.length < 0.5:
+            continue
+        pts = [[round(x, 2), round(y, 2)] for x, y in part.coords]
+        out['roads'].append({**road, 'pts': pts})
+
 for f in roads:
     p = f['properties']; pts = Tl(f['geometry'])
     if CLIP is None: CLIP = Polygon(Tr(boundary['geometry'])).buffer(70)
@@ -170,14 +344,97 @@ for f in roads:
     line = max(parts, key=lambda q: q.length)
     if TRACK is not None and line.intersection(TRACK).length > 0.3 * line.length: continue   # OSM line drawn across the sports field
     pts = [(round(a, 2), round(b, 2)) for a, b in line.coords]
+    if (p.get('name') == 'Campus Access Road' and p['highway'] == 'tertiary' and
+            all(any(math.dist(point, marker) < 5 for point in pts) for marker in RED_ROAD_MARKERS)):
+        red_forest_road_removed = True
+        continue
+    if (not green_road_removed and p.get('name') == 'Campus Access Road' and p['highway'] == 'service' and
+            any(math.hypot(x - 3.49, y - 86.46) < 2 for x, y in pts) and
+            any(math.hypot(x - 39.26, y - 82.33) < 2 for x, y in pts)):
+        green_road_removed = True
+        continue
+    if (not amphi_road_rerouted and p.get('name') == 'Campus Access Road' and p['highway'] == 'residential' and
+            any(math.hypot(x - 27.01, y - 114.57) < 2 for x, y in pts)):
+        start = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] + 13.09, pts[i][1] - 159.01))
+        end = min(range(len(pts)), key=lambda i: math.hypot(pts[i][0] - 42.33, pts[i][1] - 109.37))
+        if start >= end or math.hypot(pts[start][0] + 13.09, pts[start][1] - 159.01) > 5 or math.hypot(pts[end][0] - 42.33, pts[end][1] - 109.37) > 5:
+            raise RuntimeError('Unable to safely reroute the road around the expanded amphitheatre')
+        pts = pts[:start + 1] + AMPHI_ROAD_BYPASS + pts[end:]
+        amphi_road_rerouted = True
     w = WIDTH.get(p['highway'], 4)
     if p.get('is_primary') and not p.get('is_pedestrian'): w = max(w, 7)
-    out['roads'].append({'name': p['name'], 'kind': p['highway'], 'ped': bool(p.get('is_pedestrian')), 'w': w, 'pts': pts})
-    blocked.append(LineString(pts).buffer(w / 2 + 2))
+    append_road({'name': p['name'], 'kind': p['highway'], 'ped': bool(p.get('is_pedestrian')), 'w': w, 'pts': pts})
+if not red_forest_road_removed:
+    raise RuntimeError('Unable to find the red-marked forest road for removal')
+if not amphi_road_rerouted:
+    raise RuntimeError('Unable to find the road segment that must bypass the expanded amphitheatre')
+if not green_road_removed:
+    raise RuntimeError('Unable to find the road segment marked for removal near Academic Block IV')
+append_road({'name': 'Campus Access Road', 'kind': 'service', 'ped': False, 'w': 4.5, 'pts': CAFE_TO_AB4_ROAD})
+append_road({'name': 'AB-IV access footpath', 'kind': 'footway', 'ped': True, 'w': 2.4, 'pts': AB4_ENTRANCE_WALKWAY})
+append_road({'name': 'Campus Access Road', 'kind': 'service', 'ped': False, 'w': 4.5, 'pts': MARKED_GREY_ROAD})
+append_road({'name': 'Campus Access Road', 'kind': 'service', 'ped': False, 'w': 4.5, 'pts': MARKED_BLACK_ROAD})
+append_road({'name': 'Campus Access Road', 'kind': 'service', 'ped': False, 'w': 4.5, 'pts': DEPOT_ACCESS_ROAD})
+append_road({'name': 'Student Parking and Substation access road', 'kind': 'service', 'ped': False, 'w': 4.5, 'pts': DEPOT_DOOR_ACCESS})
+append_road({'name': 'Campus Access Road', 'kind': 'service', 'ped': False, 'w': 9.0, 'pts': BLUE_ROAD_PATCH})
+
+def trim_line_start(line, distance):
+    if distance <= 0:
+        return line
+    if distance >= line.length:
+        raise RuntimeError('Compound wall gate removes the full wall path')
+    coords = list(line.coords)
+    remaining = distance
+    for i, (start, end) in enumerate(zip(coords, coords[1:])):
+        segment_length = math.dist(start, end)
+        if remaining <= segment_length:
+            point = line.interpolate(distance)
+            return LineString([point.coords[0], *coords[i + 1:]])
+        remaining -= segment_length
+    raise RuntimeError('Unable to place compound wall gate')
+
+def line_substring(line, start, end):
+    coords = [line.interpolate(start).coords[0]]
+    travelled = 0
+    line_coords = list(line.coords)
+    for a, b in zip(line_coords, line_coords[1:]):
+        travelled += math.dist(a, b)
+        if start < travelled < end:
+            coords.append(b)
+    coords.append(line.interpolate(end).coords[0])
+    return LineString(coords)
+
+for wall in COMPOUND_WALLS:
+    paths = []
+    for path in wall['paths']:
+        line = LineString(path['pts'])
+        if 'offset' in path:
+            line = line.parallel_offset(path['offset'], path['side'], join_style=2)
+        if line.geom_type != 'LineString':
+            raise RuntimeError(f"Unable to create compound wall path {wall['id']}")
+        line = trim_line_start(line, path.get('startGap', 0))
+        wall_segments = [line]
+        if 'gapAt' in path:
+            gap_center = line.project(Point(*path['gapAt']))
+            half_gap = path['gapWidth'] / 2
+            if gap_center <= half_gap or gap_center + half_gap >= line.length:
+                raise RuntimeError(f"Unable to place compound wall access opening {wall['id']}")
+            wall_segments = [
+                line_substring(line, 0, gap_center - half_gap),
+                line_substring(line, gap_center + half_gap, line.length),
+            ]
+        for segment in wall_segments:
+            pts = [[round(x, 2), round(y, 2)] for x, y in segment.coords]
+            if paths and paths[-1][-1] == pts[0]:
+                paths[-1].extend(pts[1:])
+            else:
+                paths.append(pts)
+            blocked.append(segment.buffer(wall['width'] / 2 + 1.5))
+    out['compoundWalls'].append({**{key: wall[key] for key in ('id', 'width', 'height', 'color')}, 'paths': paths})
+
 for f in marks:
     p = f['properties']; out['marks'].append({'color': p['color'], 'w': p['width'], 'pts': Tl(f['geometry'])})
 bnd = Polygon(Tr(boundary['geometry'])); out['boundary'] = [list(c) for c in bnd.exterior.coords][:-1]
-
 # ---- trees: dense tropical canopy like the aerial photos, inside and around the campus ----
 rng = random.Random(42)
 area = bnd.buffer(260)   # the forest carries on past the campus wall and fades into the haze
@@ -190,7 +447,7 @@ while y < maxy:
     while x < maxx:
         px, py = x + rng.uniform(-2.2, 2.2), y + rng.uniform(-2.2, 2.2)
         pt = Point(px, py)
-        if free.contains(pt):
+        if free.contains(pt) and MARKED_TREE.distance(pt) >= 1.0:
             inside = bnd.contains(pt)
             far = 0 if inside else bnd.exterior.distance(pt)
             keep = rng.random() < (0.62 if inside else 0.9 if far < 70 else max(0.18, 0.75 - far / 400))
@@ -200,6 +457,14 @@ while y < maxy:
                 else: out['trees'].append([round(px, 1), round(py, 1), s, rng.randint(0, 3)] + ([1] if far > 90 else []))   # 5th value 1 = distant: simpler crown
         x += S
     y += S * 0.88
+for tree in PURPLE_AREA_TREES:
+    if all(math.hypot(tree[0] - existing[0], tree[1] - existing[1]) > 6
+           for existing in out['trees'] + out['palms']):
+        out['trees'].append(tree)
+for tree in AMPHI_FOREGROUND_TREES:
+    if all(math.hypot(tree[0] - existing[0], tree[1] - existing[1]) > 6
+           for existing in out['trees'] + out['palms']):
+        out['trees'].append(tree)
 allpts = [p for b in out['buildings'] for p in b['poly']] + out['boundary']
 xs = [p[0] for p in allpts]; ys = [p[1] for p in allpts]
 out['bounds'] = [round(min(xs), 1), round(min(ys), 1), round(max(xs), 1), round(max(ys), 1)]

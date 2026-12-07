@@ -3,7 +3,7 @@
  *  - Academic Block III: all floors from data/block3.js (same coordinates)
  *  - every other building: an entrance on the ground floor (floors can be added later)
  *  - outdoor paths: every road and footpath from data/sjec_outdoor.js (OpenStreetMap)
- *  - outdoor places: main gate, sports ground, Josarena, basketball court, parking
+ *  - outdoor places: main gate, sports ground, Josarena and courts
  * Run: npm run build:campus-data   (after tools/build_sjec_outdoor.py)
  */
 import fs from 'node:fs';
@@ -17,28 +17,6 @@ eval(fs.readFileSync(path.join(DOCS, 'data', 'sjec_outdoor.js'), 'utf8'));
 const B3 = window.BLOCK3, OD = window.SJEC_OUTDOOR;
 const r2 = (v) => Math.round(v * 100) / 100;
 const P = (p) => [r2(p[0]), r2(p[1])];
-const PARKING_ENTRY = [-4.6, 216.2];
-const STUDENT_PARKING = {
-  id: 'G-STUDENT-PARKING',
-  name: 'Student Parking',
-  at: PARKING_ENTRY,
-  access: [[-13.09, 159.01], PARKING_ENTRY],
-  parkingArea: {
-    bounds: [-14.6, 216.2, 5.4, 238.2],
-    entrance: PARKING_ENTRY,
-    aisleX: [-6.85, -2.35],
-    bays: {
-      firstY: 217.2,
-      count: 8,
-      pitch: 2.5,
-      rows: [
-        { x: [-11.35, -6.85], direction: 1 },
-        { x: [-2.35, 2.15], direction: -1 },
-      ],
-    },
-  },
-};
-
 // ---------- geometry helpers ----------
 const proj = (p, a, b) => {
   const dx = b[0] - a[0], dy = b[1] - a[1], L = dx * dx + dy * dy || 1;
@@ -58,17 +36,17 @@ function nearestOnRoads(pt, avoidPoly) {
   return best;
 }
 // a path from a point to the nearest road; the road segment is split exactly there so the graph joins up
-function linkToRoad(pt) {
+function linkToRoad(pt, maxDistance = 2) {
   const n = nearestOnRoads(pt);
   if (n.d < 0.05) return P(pt);
-  if (n.d > 2) return P(pt);
+  if (n.d > maxDistance) return P(pt);
   walk.push({ a: P(pt), b: P(n.p), zone: 'walkway' });
   return P(n.p);
 }
 
 // ---------- blocks ----------
 const blocks = [];
-const SHORT = { 'bldg-ab1': 'AB-I', 'bldg-ab2': 'AB-II', 'bldg-ab3': 'AB-III', 'bldg-ab4': 'AB-IV', 'bldg-admin': 'Admin Block', 'bldg-chapel': 'St Pio Chapel', 'bldg-gents-hostel': 'Boys Hostel', 'bldg-girls-hostel': 'Girls Hostel', 'bldg-canteen': 'Food Court', 'bldg-canteen-main': 'Canteen', 'bldg-stationery': 'Stationery', 'bldg-hotel': 'Hotel', 'bldg-canara': 'Canara Bank & ATM', 'bldg-pnb': 'Punjab National Bank', 'bldg-mech-complex': 'Mechanical Dept', 'bldg-mech-workshop': 'Workshops', 'bldg-civil-south': 'Civil Labs', 'bldg-bethania': 'Bethania House', 'bldg-guesthouse': 'Guest House', 'bldg-parking-pavilion': 'Parking Pavilion', 'bldg-scholars-a': 'Staff Residence A', 'bldg-scholars-b': 'Staff Residence B', 'bldg-substation': 'Substation', 'bldg-depot': 'Maintenance Depot' };
+const SHORT = { 'bldg-ab1': 'AB-I', 'bldg-ab2': 'AB-II', 'bldg-ab3': 'AB-III', 'bldg-ab4': 'AB-IV', 'bldg-admin': 'Admin Block', 'bldg-chapel': 'St Pio Chapel', 'bldg-gents-hostel': 'Boys Hostel', 'bldg-girls-hostel': 'Girls Hostel', 'bldg-canteen-main': 'Canteen', 'bldg-stationery': 'Stationery', 'bldg-hotel': 'Hotel', 'bldg-canara': 'Canara Bank & ATM', 'bldg-pnb': 'Punjab National Bank', 'bldg-mech-complex': 'Mechanical Dept', 'bldg-mech-workshop': 'Workshops', 'bldg-civil-south': 'Civil Labs', 'bldg-bethania': 'Bethania House', 'bldg-guesthouse': 'Guest House', 'bldg-parking-pavilion': 'Parking Pavilion', 'bldg-scholars-a': 'Staff Residence A', 'bldg-scholars-b': 'Staff Residence B', 'bldg-student-parking': 'Student Parking', 'bldg-substation': 'Substation', 'bldg-lassi-corner': 'Lassi Corner' };
 const idOf = (bid) => bid.replace('bldg-', '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const floorsG = { G: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] };
 const corrBy = { G: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], 7: [] };
@@ -188,6 +166,12 @@ OD.buildings.forEach((b) => {
       if (!best || n.d < best.d) best = { d: n.d, p, edge: [a, c] };
     }
   }
+  if (b.id === 'bldg-lassi-corner' && OD.lassi) {
+    best = { d: 0, p: OD.lassi.entry, edge: [poly[2], poly[3]] };
+  } else if (b.id === 'bldg-castle-cafe' && OD.castle) {
+    const edge = Number.isInteger(OD.castle.entryEdge) ? OD.castle.entryEdge : 0;
+    best = { d: 0, p: OD.castle.entry, edge: [poly[edge], poly[(edge + 1) % poly.length]] };
+  }
   const [a, c] = best.edge; const L = Math.hypot(c[0] - a[0], c[1] - a[1]);
   let nx = (c[1] - a[1]) / L, ny = -(c[0] - a[0]) / L;               // edge normal; flip to point inwards
   const mid = [best.p[0] + nx * 2, best.p[1] + ny * 2];
@@ -196,7 +180,11 @@ OD.buildings.forEach((b) => {
   const xsb = poly.map((p) => p[0]), ysb = poly.map((p) => p[1]);
   blocks.push({ id, name: b.name, short: SHORT[b.id] || b.short, osm: b.id, indoor: false, floors: ['G'], rect: [Math.min(...xsb), Math.min(...ysb), Math.max(...xsb) - Math.min(...xsb), Math.max(...ysb) - Math.min(...ysb)], outline: poly.map(P) });
   floorsG.G.push({ id: `${id}-ENT`, name: `${SHORT[b.id] || b.name} entrance`, type: 'lobby', block: id, rect: [r2(ctr[0] - 1.5), r2(ctr[1] - 1.5), 3, 3], door, landmark: true });
-  if (!TOWARD[b.id]) linkToRoad(door);
+  if (b.id === 'bldg-lassi-corner' && OD.lassi) {
+    walk.push({ a: P(OD.lassi.entry), b: P(OD.lassi.accessPoint), zone: 'walkway' });
+  } else if (b.id === 'bldg-castle-cafe' && OD.castle) {
+    walk.push({ a: P(OD.castle.entry), b: P(OD.castle.accessPoint), zone: 'walkway' });
+  } else if (!TOWARD[b.id]) linkToRoad(door);
 });
 
 // outdoor places anyone can start from or walk to
@@ -210,21 +198,36 @@ const bb = gr('basketball_court'); if (bb) outdoor.push({ id: 'G-BASKETBALL', na
 const sq = gr('plaza-student-square'); if (sq) outdoor.push({ id: 'G-SQUARE', name: 'Student Square', type: 'outdoor', at: centroid(sq.poly) });
 if (OD.amphi) {
   const [dx, dy] = OD.amphi.entryOffset || [0, -OD.amphi.r * 0.2];
-  outdoor.push({ id: 'G-JOSARENA', name: 'Josarena Amphitheatre', type: 'outdoor', at: [OD.amphi.x + dx, OD.amphi.y + dy] });
+  outdoor.push({ id: 'G-JOSARENA', name: 'AmphiTheatre', type: 'outdoor', at: [OD.amphi.x + dx, OD.amphi.y + dy] });
 }
+if (OD.cafe) outdoor.push({ id: 'G-CAFE-LOUNGE', name: 'Cafe Seating Area', type: 'outdoor', at: OD.cafe.labelAt || OD.cafe.entry, doorAt: OD.cafe.entry, accessPoint: OD.cafe.accessPoint });
 const lawn = gr('lawn-admin-roundabout'); if (lawn) outdoor.push({ id: 'G-STATUE', name: 'St Joseph Statue (roundabout)', type: 'outdoor', at: centroid(lawn.poly) });
-outdoor.push({ ...STUDENT_PARKING, type: 'outdoor' });
 outdoor.forEach((o) => {
   // Snap a place to a mapped path only when its coordinate is already within 2 m.
-  const n = nearestOnRoads(o.at);
-  const door = o.id === 'G-JOSARENA' || n.d > 2 ? P(o.at) : P(n.p);
+  const n = nearestOnRoads(o.accessPoint || o.at);
+  const doorAt = o.doorAt || o.at;
+  const door = o.accessPoint || o.id === 'G-JOSARENA' || n.d > 2 ? P(doorAt) : P(n.p);
   if (o.id === 'G-JOSARENA') {
     if (n.d > 0.05) walk.push({ a: P(n.p), b: door, zone: 'walkway' });
   }
+  if (o.accessPoint) {
+    if (n.d > 2) throw new Error(`${o.name} access point is too far from a mapped walkway (${n.d.toFixed(2)} m).`);
+    const access = P(o.accessPoint);
+    if (n.d > 0.05) walk.push({ a: P(n.p), b: access, zone: 'walkway' });
+    walk.push({ a: access, b: door, zone: 'walkway' });
+  }
   const place = { id: o.id, name: o.name, type: o.type, rect: [r2(o.at[0] - 2), r2(o.at[1] - 2), 4, 4], door, landmark: true };
-  if (o.parkingArea) place.parkingArea = o.parkingArea;
   floorsG.G.push(place);
 });
+if (OD.amphi && OD.amphi.accessPath) {
+  const chapel = floorsG.G.find((place) => place.id === 'CHAPEL-ENT');
+  const entrance = floorsG.G.find((place) => place.id === 'G-JOSARENA');
+  if (!chapel || !entrance) throw new Error('Cannot build the chapel-side amphitheatre access path.');
+  const points = [chapel.door, ...OD.amphi.accessPath, entrance.door];
+  for (let i = 1; i < points.length; i++) {
+    walk.push({ a: P(points[i - 1]), b: P(points[i]), zone: 'walkway' });
+  }
+}
 
 // ---------- connectors (lifts and stairs of AB-III) ----------
 const connectors = B3.connectors.map((c) => Object.assign({}, c, { block: 'AB3', name: c.name.replace(/^Main /, 'AB-III Main ') })).concat(extraConn);
@@ -284,10 +287,6 @@ const EXTRA_PATHS = [
   [[-226, 49], [-221, 43], [-225, 35], [-201.9, 27.03]],
 ];
 EXTRA_PATHS.forEach((pl) => { for (let i = 1; i < pl.length; i++) walk.push({ a: P(pl[i - 1]), b: P(pl[i]), zone: 'walkway' }); });
-// Digitized from the user-marked access line; its first point joins the mapped road.
-for (let i = 1; i < STUDENT_PARKING.access.length; i++) {
-  walk.push({ a: P(STUDENT_PARKING.access[i - 1]), b: P(STUDENT_PARKING.access[i]), zone: 'walkway' });
-}
 (OD.courtAccess || []).forEach((access) => {
   for (let i = 1; i < access.pts.length; i++) {
     walk.push({ a: P(access.pts[i - 1]), b: P(access.pts[i]), zone: 'walkway' });
