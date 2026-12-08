@@ -549,7 +549,7 @@
       ? (routeTrimDirection === -1 ? NG.previousPath(routePath, routeTrimCursor) : NG.remainingPath(routePath, routeTrimCursor))
       : routePath;
     const P = visiblePath.filter((n, i, a) => i === 0 || Math.hypot(n.x - a[i - 1].x, n.y - a[i - 1].y) > 0.01 || n.fi !== a[i - 1].fi);
-    const routeColor = new THREE.Color(0x29a8ff);
+    const routeColor = new THREE.Color(0x9b59ff);
     const groundRoute = CAMPUS_OD && state.outside;   // outdoors the route is painted on the ground, like a path, not a pipe in the air
     const pts = P.map((n) => V(n.x, n.y, n.fi, groundRoute ? 0.32 : 0.9));
     const inside = CAMPUS_OD && !state.outside && !state.all && state.focusBlock;
