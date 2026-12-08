@@ -3,6 +3,7 @@ const classicScripts = [
   'vendor/three.min.js',
   'vendor/OrbitControls.js',
   'vendor/qrcode.min.js',
+<<<<<<< Updated upstream
   'data/sjec_outdoor.js?v=67',
   'data/sjec_voice.js?v=35',
   'data/sjec_campus.js?v=61',
@@ -10,8 +11,17 @@ const classicScripts = [
   'js/outdoor.js?v=53',
   'js/app.js?v=65',
   'js/tracking.js?v=35',
+=======
+  'data/sjec_outdoor.js?v=36',
+  'data/sjec_voice.js?v=34',
+  'data/sjec_campus.js?v=41',
+  'js/graph.js?v=41',
+  'js/outdoor.js?v=38',
+  'js/app.js?v=57',
+  'js/tracking.js?v=36',
+>>>>>>> Stashed changes
   'js/ar.js?v=33',
-  'js/voice.js?v=34',
+  'js/voice.js?v=35',
 ];
 
 function loadClassicScript(path) {

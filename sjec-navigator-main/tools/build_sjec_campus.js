@@ -9,6 +9,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isPublicRoadType, selectPedestrianRoads } from './pedestrian.js';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 global.window = global;
 const DOCS = path.join(__dirname, '..');
@@ -25,22 +26,88 @@ const proj = (p, a, b) => {
 };
 const centroid = (poly) => poly.reduce((s, p) => [s[0] + p[0] / poly.length, s[1] + p[1] / poly.length], [0, 0]);
 const inside = (pt, poly) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const [xi, yi] = poly[i], [xj, yj] = poly[j]; if ((yi > pt[1]) !== (yj > pt[1]) && pt[0] < (xj - xi) * (pt[1] - yi) / (yj - yi) + xi) c = !c; } return c; };
+const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+const pointOnSegment = (pt, a, b, tolerance = 0.025) => { const q = proj(pt, a, b); return Math.hypot(q.x - pt[0], q.y - pt[1]) <= tolerance; };
+const onBoundary = (pt, poly) => poly.some((a, i) => pointOnSegment(pt, a, poly[(i + 1) % poly.length]));
+const coveredByBoundary = (pt) => inside(pt, OD.boundary) || onBoundary(pt, OD.boundary);
+const insideObstacle = (pt, poly) => !onBoundary(pt, poly) && inside(pt, poly);
+function nearestBoundaryPoint(pt) {
+  let best = null;
+  OD.boundary.forEach((a, i) => {
+    const q = proj(pt, a, OD.boundary[(i + 1) % OD.boundary.length]);
+    const d = Math.hypot(q.x - pt[0], q.y - pt[1]);
+    if (!best || d < best.d) best = { d, p: [q.x, q.y] };
+  });
+  return best;
+}
+function segmentCuts(a, b, poly, cuts) {
+  const r = [b[0] - a[0], b[1] - a[1]], length2 = r[0] * r[0] + r[1] * r[1] || 1;
+  for (let i = 0; i < poly.length; i++) {
+    const c = poly[i], d = poly[(i + 1) % poly.length];
+    const s = [d[0] - c[0], d[1] - c[1]], q = [c[0] - a[0], c[1] - a[1]], denominator = cross(r, s);
+    if (Math.abs(denominator) < 1e-10) {
+      if (Math.abs(cross(q, r)) > 0.025 * Math.sqrt(length2)) continue;
+      for (const point of [c, d]) {
+        const t = ((point[0] - a[0]) * r[0] + (point[1] - a[1]) * r[1]) / length2;
+        if (t >= -1e-9 && t <= 1 + 1e-9) cuts.push(Math.max(0, Math.min(1, t)));
+      }
+      continue;
+    }
+    const t = cross(q, s) / denominator, u = cross(q, r) / denominator;
+    if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) cuts.push(Math.max(0, Math.min(1, t)));
+  }
+}
+function clipWalkSegment(segment, obstacles) {
+  const { a, b } = segment, dx = b[0] - a[0], dy = b[1] - a[1], cuts = [0, 1];
+  const activeObstacles = obstacles.filter((obstacle) => obstacle.blockId !== segment.entranceBlock);
+  segmentCuts(a, b, OD.boundary, cuts);
+  activeObstacles.forEach(({ poly }) => segmentCuts(a, b, poly, cuts));
+  cuts.sort((x, y) => x - y);
+  const unique = cuts.filter((t, i) => i === 0 || t - cuts[i - 1] > 1e-8), pieces = [];
+  for (let i = 1; i < unique.length; i++) {
+    const t0 = unique[i - 1], t1 = unique[i], t = (t0 + t1) / 2;
+    if (t1 - t0 < 1e-9) continue;
+    const mid = [a[0] + dx * t, a[1] + dy * t];
+    if (!coveredByBoundary(mid) || activeObstacles.some(({ poly }) => insideObstacle(mid, poly))) continue;
+    const clippedA = P([a[0] + dx * t0, a[1] + dy * t0]);
+    const clippedB = P([a[0] + dx * t1, a[1] + dy * t1]);
+    if (Math.hypot(clippedB[0] - clippedA[0], clippedB[1] - clippedA[1]) <= 0.01) continue;
+    pieces.push({
+      ...segment,
+      a: clippedA,
+      b: clippedB,
+    });
+  }
+  return pieces;
+}
 
 // ---------- outdoor walkways from the roads ----------
 const walk = [];
-OD.roads.forEach((r) => { for (let i = 1; i < r.pts.length; i++) walk.push({ a: P(r.pts[i - 1]), b: P(r.pts[i]), zone: 'walkway' }); });
+selectPedestrianRoads(OD.roads || OD.navigationRoads).forEach((r) => {
+  for (let i = 1; i < r.pts.length; i++) walk.push({ a: P(r.pts[i - 1]), b: P(r.pts[i]), zone: 'walkway', w: r.w });
+});
 const roadSegs = walk.slice();
-function nearestOnRoads(pt, avoidPoly) {
+const entranceReferenceSegs = (OD.roads || []).filter((r) => !isPublicRoadType(r.kind))
+  .flatMap((r) => r.pts.slice(1).map((point, i) => ({ a: P(r.pts[i]), b: P(point), zone: 'entrance-reference' })));
+function nearestOnRoads(pt, segments = roadSegs) {
   let best = null;
-  roadSegs.forEach((s) => { const q = proj(pt, s.a, s.b); const d = Math.hypot(q.x - pt[0], q.y - pt[1]); if (!best || d < best.d) best = { d, p: [q.x, q.y], s }; });
+  segments.forEach((s) => { const q = proj(pt, s.a, s.b); const d = Math.hypot(q.x - pt[0], q.y - pt[1]); if (!best || d < best.d) best = { d, p: [q.x, q.y], s }; });
   return best;
 }
 // a path from a point to the nearest road; the road segment is split exactly there so the graph joins up
+<<<<<<< Updated upstream
 function linkToRoad(pt, maxDistance = 2) {
   const n = nearestOnRoads(pt);
   if (n.d < 0.05) return P(pt);
   if (n.d > maxDistance) return P(pt);
   walk.push({ a: P(pt), b: P(n.p), zone: 'walkway' });
+=======
+function linkToRoad(pt, entranceBlock) {
+  const n = nearestOnRoads(pt);
+  if (n.d < 0.05) return P(pt);
+  if (!Number.isFinite(n.s.w) || n.d > Math.min(2, n.s.w / 2)) return P(pt);
+  walk.push({ a: P(pt), b: P(n.p), zone: 'walkway', kind: 'entrance', entranceBlock });
+>>>>>>> Stashed changes
   return P(n.p);
 }
 
@@ -60,8 +127,8 @@ B3.floors.forEach((F) => {
 });
 // the main entrance on the west side: inside piece (part of the block) + path out to the road
 corrBy.G.push({ a: [0, 14.8], b: [5.5, 14.8], zone: 'AB3' });
-walk.push({ a: [0, 14.8], b: [-4, 14.8], zone: 'walkway' });
-linkToRoad([-4, 14.8]);
+walk.push({ a: [0, 14.8], b: [-4, 14.8], zone: 'walkway', kind: 'entrance', entranceBlock: 'AB3' });
+linkToRoad([-4, 14.8], 'AB3');
 
 // Academic Blocks I and II and the Administrative Block: floors digitised from the architect's plans (tools/plans, tools/sjec_plans.json)
 const PLANS = JSON.parse(fs.readFileSync(path.join(__dirname, 'sjec_plans.json'), 'utf8'));
@@ -109,9 +176,9 @@ Object.values(PLANS).forEach((pb) => {
     const g = pb.floors[0];
     let best = null;
     g.corridors.forEach(([a, b]) => { const q = proj(e, a, b); const d = Math.hypot(q.x - e[0], q.y - e[1]); if (!best || d < best.d) best = { d, p: [q.x, q.y] }; });
-    if (best && best.d > 0.05 && !(pb.id === 'ADMIN' && k === 0)) corrBy.G.push({ a: P(best.p), b: P(e), zone: pb.id });
-    floorsG.G.push({ id: k ? `${pb.id}-ENT${k + 1}` : `${pb.id}-ENT`, name: `${pb.short} entrance${k ? ' ' + (k + 1) : ''}`, type: 'lobby', block: pb.id, rect: [r2(e[0] - 1.5), r2(e[1] - 1.5), 3, 3], door: P(e), landmark: true });
-    linkToRoad(e);
+    if (best && best.d > 0.05 && !(pb.id === 'ADMIN' && k === 0)) corrBy.G.push({ a: P(best.p), b: P(e), zone: pb.id, kind: 'entrance' });
+    floorsG.G.push({ id: k ? `${pb.id}-ENT${k + 1}` : `${pb.id}-ENT`, name: `${pb.short} entrance${k ? ' ' + (k + 1) : ''}`, type: 'lobby', block: pb.id, rect: [r2(e[0] - 1.5), r2(e[1] - 1.5), 3, 3], door: P(e), landmark: true, entranceSource: 'architect-plan' });
+    linkToRoad(e, pb.id);
   });
 });
 
@@ -162,7 +229,7 @@ OD.buildings.forEach((b) => {
     const a = poly[i], c = poly[(i + 1) % poly.length];
     for (let t = 0.1; t <= 0.9; t += 0.1) {
       const p = [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t];
-      const n = TOWARD[b.id] ? { d: Math.hypot(p[0] - TOWARD[b.id][0], p[1] - TOWARD[b.id][1]) } : nearestOnRoads(p);
+      const n = TOWARD[b.id] ? { d: Math.hypot(p[0] - TOWARD[b.id][0], p[1] - TOWARD[b.id][1]) } : nearestOnRoads(p, entranceReferenceSegs);
       if (!best || n.d < best.d) best = { d: n.d, p, edge: [a, c] };
     }
   }
@@ -179,18 +246,28 @@ OD.buildings.forEach((b) => {
   const door = P(best.p), ctr = [door[0] + nx * 2, door[1] + ny * 2];
   const xsb = poly.map((p) => p[0]), ysb = poly.map((p) => p[1]);
   blocks.push({ id, name: b.name, short: SHORT[b.id] || b.short, osm: b.id, indoor: false, floors: ['G'], rect: [Math.min(...xsb), Math.min(...ysb), Math.max(...xsb) - Math.min(...xsb), Math.max(...ysb) - Math.min(...ysb)], outline: poly.map(P) });
+<<<<<<< Updated upstream
   floorsG.G.push({ id: `${id}-ENT`, name: `${SHORT[b.id] || b.name} entrance`, type: 'lobby', block: id, rect: [r2(ctr[0] - 1.5), r2(ctr[1] - 1.5), 3, 3], door, landmark: true });
   if (b.id === 'bldg-lassi-corner' && OD.lassi) {
     walk.push({ a: P(OD.lassi.entry), b: P(OD.lassi.accessPoint), zone: 'walkway' });
   } else if (b.id === 'bldg-castle-cafe' && OD.castle) {
     walk.push({ a: P(OD.castle.entry), b: P(OD.castle.accessPoint), zone: 'walkway' });
   } else if (!TOWARD[b.id]) linkToRoad(door);
+=======
+  floorsG.G.push({ id: `${id}-ENT`, name: `${SHORT[b.id] || b.name} entrance`, type: 'lobby', block: id, rect: [r2(ctr[0] - 1.5), r2(ctr[1] - 1.5), 3, 3], door, landmark: true, entranceSource: 'estimated-building-side', entranceVerified: false });
+>>>>>>> Stashed changes
 });
 
 // outdoor places anyone can start from or walk to
 const gate = OD.buildings.find((b) => b.id === 'bldg-main-gate');
 const outdoor = [];
-if (gate) outdoor.push({ id: 'G-MAINGATE', name: 'Main Gate', type: 'gate', at: gate.gate ? gate.gate.at : centroid(gate.poly) });
+if (gate) {
+  const mappedGate = gate.gate ? gate.gate.at : centroid(gate.poly);
+  const boundaryEntry = coveredByBoundary(mappedGate) ? { d: 0, p: mappedGate } : nearestBoundaryPoint(mappedGate);
+  const mappedRoad = boundaryEntry && nearestOnRoads(boundaryEntry.p);
+  const at = boundaryEntry && mappedRoad && mappedRoad.d <= 1 ? P(boundaryEntry.p) : P(mappedGate);
+  outdoor.push({ id: 'G-MAINGATE', name: 'Main Gate', type: 'gate', at });
+}
 const gr = (t) => OD.grounds.find((g) => g.type === t || g.id === t);
 const pitch = gr('football_pitch'); if (pitch) outdoor.push({ id: 'G-GROUND', name: 'Sports Ground', type: 'outdoor', at: centroid(pitch.poly) });
 const bb = gr('basketball_court'); if (bb) outdoor.push({ id: 'G-BASKETBALL', name: 'Basketball Court', type: 'outdoor', at: centroid(bb.poly) });
@@ -258,8 +335,8 @@ function nodeNetwork(segs) {
     for (let j = i + 1; j < segs.length; j++) {
       const p = X(segs[i], segs[j]); if (!p) continue;
       const a = segs[i], b = segs[j];
-      segs.splice(j, 1, { a: b.a, b: p, zone: b.zone }, { a: p, b: b.b, zone: b.zone });
-      segs.splice(i, 1, { a: a.a, b: p, zone: a.zone }, { a: p, b: a.b, zone: a.zone });
+      segs.splice(j, 1, { ...b, a: b.a, b: p }, { ...b, a: p, b: b.b });
+      segs.splice(i, 1, { ...a, a: a.a, b: p }, { ...a, a: p, b: a.b });
       splits++; j = i;   // re-check the shortened segment against the rest
     }
   }
@@ -271,7 +348,7 @@ function nodeNetwork(segs) {
       for (const pt of [s1.a, s1.b]) {
         const q = proj(pt, s2.a, s2.b), d = Math.hypot(q.x - pt[0], q.y - pt[1]);
         if (d < 0.06 && Math.hypot(pt[0] - s2.a[0], pt[1] - s2.a[1]) > 0.1 && Math.hypot(pt[0] - s2.b[0], pt[1] - s2.b[1]) > 0.1) {
-          segs.splice(i, 1, { a: s2.a, b: P(pt), zone: s2.zone }, { a: P(pt), b: s2.b, zone: s2.zone }); splits++; i--; break;
+          segs.splice(i, 1, { ...s2, a: s2.a, b: P(pt) }, { ...s2, a: P(pt), b: s2.b }); splits++; i--; break;
         }
       }
       if (segs[i] !== s2) break;
@@ -292,20 +369,30 @@ EXTRA_PATHS.forEach((pl) => { for (let i = 1; i < pl.length; i++) walk.push({ a:
     walk.push({ a: P(access.pts[i - 1]), b: P(access.pts[i]), zone: 'walkway' });
   }
 });
+const campusObstacleGrounds = (OD.grounds || []).filter((g) => [
+  'football_pitch', 'sports_court_apron', 'basketball_court', 'court_marking_zone',
+  'court_key_box', 'court_center_circle', 'court_circle', 'volleyball_court',
+  'manicured_lawn', 'architectural_monument',
+].includes(g.type));
+const outdoorBuildingObstacles = (OD.buildings || [])
+  .filter((building) => !blocks.some((block) => block.osm === building.id))
+  .map((building) => building.poly);
+const clippingObstacles = [
+  ...(OD.buildings || []).map((building) => ({
+    poly: building.poly,
+    blockId: blocks.find((block) => block.osm === building.id)?.id || null,
+  })),
+  ...blocks.map((block) => ({ poly: block.outline, blockId: block.id })),
+  ...campusObstacleGrounds.map((g) => ({ poly: g.poly, blockId: null })),
+];
+const campusObstacles = [...(OD.buildings || []).map((building) => building.poly), ...blocks.map((block) => block.outline), ...campusObstacleGrounds.map((g) => g.poly)];
+const originalPathLength = walk.reduce((sum, segment) => sum + Math.hypot(segment.b[0] - segment.a[0], segment.b[1] - segment.a[1]), 0);
+const clippedWalk = walk.flatMap((segment) => clipWalkSegment(segment, clippingObstacles));
+const clippedPathLength = clippedWalk.reduce((sum, segment) => sum + Math.hypot(segment.b[0] - segment.a[0], segment.b[1] - segment.a[1]), 0);
+walk.splice(0, walk.length, ...clippedWalk);
+console.log(`outdoor routes clipped to campus boundary and clear areas: ${walk.length} segments, ${r2(originalPathLength - clippedPathLength)} m removed`);
 const noded = nodeNetwork(walk);
 const networkComponents = components(walk);
-// roads outside the campus wall (the highway and the lane along it) are a last resort: walking there costs extra,
-// so routes stay inside the campus whenever there is a way through
-{
-  const distTo = (pt, poly) => { let d = Infinity; for (let i = 0; i < poly.length; i++) { const q = proj(pt, poly[i], poly[(i + 1) % poly.length]); d = Math.min(d, Math.hypot(q.x - pt[0], q.y - pt[1])); } return d; };
-  let outer = 0;
-  walk.forEach((sg) => {
-    if (sg.zone !== 'walkway') return;
-    const m = [(sg.a[0] + sg.b[0]) / 2, (sg.a[1] + sg.b[1]) / 2];
-    if (!inside(m, OD.boundary) && distTo(m, OD.boundary) > 4) { sg.zone = 'outer'; outer++; }
-  });
-  console.log(`${outer} path pieces outside the campus wall`);
-}
 corrBy.G.push(...walk);
 
 const floorLabel = { G: 'Ground', 1: 'First', 2: 'Second', 3: 'Third', 4: 'Fourth', 5: 'Fifth', 6: 'Sixth', 7: 'Seventh' };
@@ -349,6 +436,8 @@ const BUILDING = {
   brand: { eyebrow: 'St Joseph Engineering College', title: 'SJEC Campus Navigator', caption: 'SJEC Campus', qrBase: '' },
   view: { dist: 80, distNarrow: 105, allDist: 150 },
   blocks, floors, connectors, outline: B3.outline, corridors: [],
+  campusBoundary: OD.boundary.map(P),
+  campusObstacles: [...outdoorBuildingObstacles, ...campusObstacleGrounds.map((g) => g.poly)].map((poly) => poly.map(P)),
 };
 fs.writeFileSync(path.join(DOCS, 'data', 'sjec_campus.js'), '/* SJEC campus navigation map, generated by tools/build_sjec_campus.js. Do not edit by hand:\n   change data/block3.js (Block III floors) or tools/build_sjec_outdoor.py (outside), then re-run. */\nwindow.BUILDING = ' + JSON.stringify(BUILDING) + ';\n');
 console.log(`path network: ${noded.splits} crossings split, ${networkComponents.length} disconnected components retained`);

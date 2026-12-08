@@ -36,14 +36,21 @@
     for (let i = 1; i < P.length; i++) {
       const a = P[i - 1], b = P[i];
       if (a.floor !== b.floor) {
+        const transitionDistance = res.edges && res.edges[i - 1] && res.edges[i - 1].distance;
+        if (!Number.isFinite(transitionDistance) || transitionDistance < 0) {
+          throw new TypeError(`Missing vertical route distance for ${a.id} -> ${b.id}`);
+        }
         // collapse a run of floor changes (a lift ride) into one stop
         if (!stops.length || stops[stops.length - 1].endIdx !== i - 1) {
-          stops.push({ d, startIdx: i - 1, endIdx: i, kind: a.kind, name: a.ref ? a.ref.name : '', stage });
+          stops.push({ d, dEnd: d, startIdx: i - 1, endIdx: i, kind: a.kind, name: a.ref ? a.ref.name : '', stage });
           stage++;
         }
-        stops[stops.length - 1].endIdx = i;
-        stops[stops.length - 1].toFloor = b.floor;
-        stops[stops.length - 1].toFi = b.fi;
+        const stop = stops[stops.length - 1];
+        stop.endIdx = i;
+        stop.toFloor = b.floor;
+        stop.toFi = b.fi;
+        d += transitionDistance;
+        stop.dEnd = d;
       } else {
         const len = Math.hypot(b.x - a.x, b.y - a.y);
         if (len > 0.01) segs.push({ a, b, d0: d, len, stage });
@@ -80,13 +87,15 @@
   }
 
   // ---------- tracking state ----------
-  const T = { on: false, d: 0, stage: 0, steps: 0, holding: null, arrived: false, gotSensor: false, wake: null };
+  const T = { on: false, d: 0, stage: 0, steps: 0, holding: null, arrived: false, gotSensor: false, gps: false, wake: null };
 
   function reset() {
     const r = NAV.getRoute();
     route = buildRoute(r.res, r.steps);
-    T.d = 0; T.stage = 0; T.steps = 0; T.holding = null; T.arrived = false;
-    $('walkBtn').hidden = !route;
+    T.d = 0; T.stage = 0; T.steps = 0; T.holding = null; T.arrived = false; T.gps = false;
+    $('walkBtn').hidden = false;
+    $('walkBtn').disabled = !r.to;
+    $('walkBtn').textContent = T.on ? 'END NAVIGATION' : 'START NAVIGATION';
     if (T.on && !route) stop();
     if (!T.on) NAV.showYou(null);
     if (T.on) update(true);
@@ -173,11 +182,12 @@
     render();
   }
 
-  function stageStart() { return T.stage === 0 ? 0 : route.stops[T.stage - 1].d; }
+  function stageStart() { return T.stage === 0 ? 0 : route.stops[T.stage - 1].dEnd; }
 
   function addSteps(n) {
     if (!T.on || !route) return;
-    T.steps += n;                                   // always count, even while waiting at a lift
+    if (T.holding || T.arrived) { render(); return; }
+    T.steps += n;
     try { const c = $('wkCount'); c.classList.remove('tick'); void c.offsetWidth; c.classList.add('tick'); } catch (e) { /* ignore */ }
     const dir = stepDirection();
     if (dir === -1) {
@@ -213,6 +223,7 @@
 
   function passStop() {
     if (!T.holding) return;
+    T.d = T.holding.dEnd;
     T.stage++; T.holding = null;
     try { navigator.vibrate && navigator.vibrate(60); } catch (e) { /* ignore */ }
     update(true);
@@ -249,7 +260,8 @@
     }
     $('wkHead').textContent = head;
     $('wkText').textContent = main;
-    $('wkCount').textContent = `${T.steps} steps · ${Math.round(T.d)} of ${Math.round(route.total)} m`;
+    const remaining = Math.max(0, Math.round(route.total - T.d));
+    $('wkCount').textContent = `${remaining} m remaining · ${T.steps} steps`;
     if (T.gotSensor && !T.gps) $('wkSensor').textContent = `Counting your steps · motion sensor on${det.hz ? ` (${det.hz}/s)` : ''}`;
     const fb = $('wkFloor');
     fb.hidden = !T.holding;
@@ -258,9 +270,22 @@
     // phone: small card on the map, so the directions panel can stay closed
     $('wcHead').textContent = head;
     $('wcText').textContent = main.replace(' Tap the button when you get there.', '');
+    const destination = NAV.getRoute().to;
+    const building = destination && destination.block && NAV.data.blocks
+      ? NAV.data.blocks.find((block) => block.id === destination.block)
+      : null;
+    const destinationFloor = destination && NAV.floorLabel
+      ? NAV.floorLabel(destination.floor, destination.block)
+      : '';
+    $('wcDestination').textContent = destination
+      ? `To ${destination.name}${building ? ` · ${building.short || building.name}` : ''}${destinationFloor ? ` · ${destinationFloor}` : ''}`
+      : '';
+    $('wcRemaining').textContent = `${remaining} m left`;
     $('wcFloor').hidden = !T.holding;
     if (T.holding) $('wcFloor').textContent = fb.textContent;
     $('walk').classList.toggle('done', T.arrived);
+    $('walkBtn').textContent = T.arrived ? 'ARRIVED' : 'END NAVIGATION';
+    $('walkBtn').disabled = T.arrived;
   }
 
   // ---------- step detection ----------
@@ -305,6 +330,7 @@
 
   // ---------- GPS assist (outdoors / ground floor): a good fix moves the arrow along the route ----------
   let gpsWatch = null;
+  let gpsUnavailable = false;
   function onGps(pos) {
     if (!T.on || !route || !NAV.geoToLocal) return;
     const acc = pos.coords.accuracy;
@@ -335,12 +361,29 @@
   }
 
   async function start() {
-    if (!route) return;
+    if (T.on) return;
+    const selected = NAV.getRoute();
+    if (!selected.to) return;
+    if (!selected.from) {
+      NAV.showNavigationError('Choose a starting point before starting navigation.');
+      return;
+    }
+    if (selected.from.id === selected.to.id) {
+      NAV.showNavigationError(`You are already at ${selected.to.name}. Choose a different destination.`);
+      return;
+    }
+    if (!selected.res || !route) {
+      NAV.showNavigationError(`No connected mapped walking route is available from ${selected.from.name} to ${selected.to.name}. Choose another starting point or enable stairs or lifts.`);
+      return;
+    }
+    $('walkBtn').disabled = true;
+    let motionDenied = false;
+    gpsUnavailable = false;
     // iPhone: permission must be asked inside the tap
     try {
       if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
         const r = await DeviceMotionEvent.requestPermission();
-        if (r !== 'granted') { $('wkSensor').textContent = 'Motion access was denied. Allow it in Settings → Safari → Motion & Orientation.'; }
+        motionDenied = r !== 'granted';
       }
     } catch (e) { /* older browsers */ }
     try {
@@ -353,19 +396,38 @@
     try { T.wake = await navigator.wakeLock.request('screen'); } catch (e) { T.wake = null; }
     T.on = true;
     document.getElementById('panel').classList.add('walking');
-    $('walk').hidden = false; $('walkBtn').hidden = true; $('walkChip').hidden = false;
+    $('walk').hidden = false; $('walkBtn').hidden = false; $('walkBtn').disabled = false; $('walkBtn').textContent = 'END NAVIGATION'; $('walkChip').hidden = false;
     if (NAV.closeDrawer) NAV.closeDrawer();
-    $('wkSensor').textContent = 'Waiting for motion sensor…';
+    $('wkSensor').textContent = motionDenied
+      ? 'Motion access denied; GPS can still update your position. Allow motion access to use step tracking.'
+      : 'Waiting for motion sensor…';
     T.gotSensor = false; det.base = null; det.armed = true; det.n = 0; det.t0 = 0; det.hz = 0;
     $('wkSim').hidden = true;
     setTimeout(() => {
-      if (T.on && !T.gotSensor) { if (!T.gps) $('wkSensor').textContent = 'No motion sensor found. Use "+1 step" to test.'; $('wkSim').hidden = false; }
+      if (T.on && !T.gotSensor) {
+        if (!T.gps && !gpsUnavailable) $('wkSensor').textContent = 'No motion sensor found. Use "+1 step" to test.';
+        $('wkSim').hidden = false;
+      }
     }, 2500);
     NAV.setFollow(true);
     reset();
     update(true);
     if (navigator.geolocation && NAV.geoToLocal && NAV.data.geo) {
-      try { gpsWatch = navigator.geolocation.watchPosition(onGps, () => {}, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 }); } catch (e) { gpsWatch = null; }
+      try {
+        gpsWatch = navigator.geolocation.watchPosition(onGps, (error) => {
+          gpsUnavailable = true;
+          $('wkSensor').textContent = error.code === 1
+            ? 'Location permission denied; using step tracking from the selected start. Scan a door QR code to set your floor.'
+            : 'GPS unavailable; using step tracking from the selected start. Scan a door QR code to set your floor.';
+        }, { enableHighAccuracy: true, maximumAge: 2000, timeout: 15000 });
+      } catch (error) {
+        gpsWatch = null;
+        gpsUnavailable = true;
+        $('wkSensor').textContent = `GPS could not start${error.message ? `: ${error.message}` : ''}; using step tracking from the selected start.`;
+      }
+    } else {
+      gpsUnavailable = true;
+      $('wkSensor').textContent = 'GPS unavailable; using step tracking from the selected start. Scan a door QR code to set your floor.';
     }
   }
 
@@ -378,7 +440,7 @@
     window.removeEventListener('deviceorientation', onOrient);
     try { T.wake && T.wake.release(); } catch (e) { /* ignore */ }
     document.getElementById('panel').classList.remove('walking');
-    $('walk').hidden = true; $('walkBtn').hidden = !route; $('walkChip').hidden = true;
+    $('walk').hidden = true; $('walkBtn').hidden = false; $('walkBtn').disabled = !NAV.getRoute().to; $('walkBtn').textContent = 'START NAVIGATION'; $('walkChip').hidden = true;
     NAV.setFollow(false);
     NAV.showYou(idlePosition, idlePosition ? {
       active: false,
@@ -389,11 +451,16 @@
     } : null);
   }
 
-  $('walkBtn').onclick = start;
-  $('wkStop').onclick = stop;
+  function endNavigation() {
+    if (T.on) stop();
+    $('homeBtn').click();
+  }
+  $('walkBtn').onclick = () => { if (T.on) endNavigation(); else start(); };
+  $('wkStop').textContent = 'END NAVIGATION';
+  $('wkStop').onclick = endNavigation;
   $('wkFloor').onclick = passStop;
   $('wcFloor').onclick = passStop;
-  $('wcStop').onclick = stop;
+  $('wcStop').onclick = endNavigation;
   $('wkSim').onclick = () => addSteps(1);
   $('wkDir').onclick = toggleDir;
   $('wcDir').onclick = toggleDir;

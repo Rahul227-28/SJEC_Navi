@@ -83,7 +83,11 @@ def exterior_label(poly, site, offset=6.0):
 
 print(f'AB-III fit: rotate {ANG:.1f} deg, overlap IoU {IOU:.2f}, footprint area OSM {A.area:.0f} m2 vs plan {B3.area:.0f} m2')
 
+<<<<<<< Updated upstream
 out = {'host': 'bldg-ab3', 'buildings': [], 'roofs': [], 'grounds': [], 'roads': [], 'marks': [], 'boundary': [], 'trees': [], 'palms': [], 'courts': [], 'courtApron': [], 'courtAccess': [], 'compoundWalls': []}
+=======
+out = {'host': 'bldg-ab3', 'buildings': [], 'roofs': [], 'grounds': [], 'roads': [], 'navigationRoads': [], 'marks': [], 'boundary': [], 'trees': [], 'palms': [], 'courts': [], 'courtApron': [], 'courtAccess': []}
+>>>>>>> Stashed changes
 blocked = []
 for f in buildings:
     p = f['properties']
@@ -281,7 +285,9 @@ blocked.append(Polygon(COURT_APRON).buffer(5.0))
 for access in COURT_ACCESS:
     blocked.append(LineString(access['pts']).buffer(access['w'] / 2 + 1.5))
 WIDTH = {'primary': 8, 'secondary': 7, 'tertiary': 7, 'residential': 6.5, 'unclassified': 6, 'service': 4.5, 'footway': 2.4, 'pedestrian': 4, 'path': 2, 'steps': 2.4, 'track': 3}
-CLIP = None
+WALKABLE_HIGHWAYS = {'footway', 'pedestrian', 'path', 'steps', 'residential', 'service', 'unclassified', 'tertiary'}
+CLIP = Polygon(Tr(boundary['geometry'])).buffer(70)
+NAV_CLIP = Polygon(Tr(boundary['geometry']))
 _tr = next((g for g in grounds if g['properties']['type'] == 'running_track'), None)
 TRACK = Polygon(Tr(_tr['geometry'])) if _tr else None
 AMPHI_ROAD_BYPASS = [[-15.0, 175.0], [-1.0, 181.5], [34.0, 185.0], [60.0, 170.0], [68.0, 148.0], [72.0, 126.0]]
@@ -335,6 +341,7 @@ def append_road(road):
 
 for f in roads:
     p = f['properties']; pts = Tl(f['geometry'])
+<<<<<<< Updated upstream
     if CLIP is None: CLIP = Polygon(Tr(boundary['geometry'])).buffer(70)
     seg = LineString(pts).intersection(CLIP)
     if seg.is_empty: continue
@@ -432,6 +439,31 @@ for wall in COMPOUND_WALLS:
             blocked.append(segment.buffer(wall['width'] / 2 + 1.5))
     out['compoundWalls'].append({**{key: wall[key] for key in ('id', 'width', 'height', 'color')}, 'paths': paths})
 
+=======
+    visual = LineString(pts).intersection(CLIP)
+    if not visual.is_empty:
+        parts = [visual] if visual.geom_type == 'LineString' else [q for q in visual.geoms if q.geom_type == 'LineString']
+        parts = [q for q in parts if q.length > 3]
+        if parts:
+            line = max(parts, key=lambda q: q.length)
+            if TRACK is None or line.intersection(TRACK).length <= 0.3 * line.length:
+                visual_pts = [(round(a, 2), round(b, 2)) for a, b in line.coords]
+                w = WIDTH.get(p['highway'], 4)
+                if p.get('is_primary') and not p.get('is_pedestrian'): w = max(w, 7)
+                out['roads'].append({'name': p['name'], 'kind': p['highway'], 'ped': bool(p.get('is_pedestrian')), 'w': w, 'pts': visual_pts})
+                blocked.append(LineString(visual_pts).buffer(w / 2 + 2))
+    if p.get('is_pedestrian') is not True and p['highway'] not in WALKABLE_HIGHWAYS: continue
+    navigable = LineString(pts).intersection(NAV_CLIP)
+    if navigable.is_empty: continue
+    parts = [navigable] if navigable.geom_type == 'LineString' else [q for q in navigable.geoms if q.geom_type == 'LineString']
+    for line in parts:
+        if line.length <= 3: continue
+        if TRACK is not None and line.intersection(TRACK).length > 0.3 * line.length: continue
+        route_pts = [(round(a, 2), round(b, 2)) for a, b in line.coords]
+        w = WIDTH.get(p['highway'], 4)
+        if p.get('is_primary') and not p.get('is_pedestrian'): w = max(w, 7)
+        out['navigationRoads'].append({'name': p['name'], 'kind': p['highway'], 'ped': bool(p.get('is_pedestrian')), 'w': w, 'pts': route_pts})
+>>>>>>> Stashed changes
 for f in marks:
     p = f['properties']; out['marks'].append({'color': p['color'], 'w': p['width'], 'pts': Tl(f['geometry'])})
 bnd = Polygon(Tr(boundary['geometry'])); out['boundary'] = [list(c) for c in bnd.exterior.coords][:-1]

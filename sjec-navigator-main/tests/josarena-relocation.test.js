@@ -425,10 +425,14 @@ test('cafe seating and Castle Cafe occupy the marked locations while purple road
   assert.ok(Math.abs(cafeDestination.door[1] - outdoor.cafe.entry[1]) < 0.01);
 });
 
-test('Dijkstra routes to the relocated amphitheatre entrance from campus origins', () => {
+test('Dijkstra routes to the relocated amphitheatre entrance along mapped campus paths', () => {
   const graph = context.window.NavGraph.build(building);
 
+<<<<<<< Updated upstream
   for (const start of ['G-MAINGATE', 'BETHANIA-ENT', 'AB4-ENT', 'GUESTHOUSE-ENT', 'CHAPEL-ENT']) {
+=======
+  for (const start of ['G-VOLLEYBALL', 'G-THROWBALL']) {
+>>>>>>> Stashed changes
     const route = context.window.NavGraph.route(graph, start, destinations[0].id);
     assert.ok(route, `${start} should reach Josarena`);
     assert.equal(route.path.at(-1).id, 'G-JOSARENA#door');

@@ -16,7 +16,7 @@
   }
 
   // ---------- places / search ----------
-  const places = g.places.filter((p) => !/^(L\d)@/.test(p.id) || true);
+  const places = g.places;
   const byId = new Map(places.map((p) => [p.id, p]));
   let urlAlias = () => null;
   const urlId = (id) => (urlAlias(id)) || id.replace('@', '-at-');
@@ -61,13 +61,13 @@
         scored.push([s + p.fi * 0.01, p]);
       }
     }
-    return scored.sort((a, b) => a[0] - b[0]).slice(0, 40).map((x) => x[1]);
+    return scored.sort((a, b) => a[0] - b[0]).map((x) => x[1]);
   }
   const blockShort = (id) => { const b = (B.blocks || []).find((x) => x.id === id); return b ? b.short : ''; };
   const display = (p) => `${p.no ? p.no + ' · ' : ''}${p.name} · ${p.block ? blockShort(p.block) + ' · ' : ''}${floorWord(p.floor, p.block)}`;
 
   // ---------- state ----------
-  const state = { from: null, to: null, floor: 'G', all: false, outside: true, res: null, steps: [], activeStep: -1, focusBlock: null, focusPoint: null, autoStart: true };
+  const state = { from: null, to: null, floor: 'G', all: false, outside: true, res: null, steps: [], activeStep: -1, focusBlock: null, focusPoint: null, autoStart: true, navigationMessage: null };
   const blockById = (id) => (B.blocks || []).find((b) => b.id === id);
   function showIndoorStart(place, node) {
     if (!B.blocks || !place || !node) return false;
@@ -893,15 +893,22 @@
         const label = bk.id === 'LASSICORNER' ? 'Cafe Inside Campus' : bk.short;
         pills.push({ html: bk.indoor ? `<b style="background:#0f8b8d;box-shadow:0 0 0 1px #0f8b8d">${bk.badge || ''}</b>${bk.name}` : label, x, y, z: bk.indoor ? B.floors.length * H + 8 : z, bk, prio: bk.indoor ? 100 : cafeShop ? 60 : minor ? 1 : 10, must: cafeShop, small: minor });
       });
+      const destinationNode = state.res && state.res.path[state.res.path.length - 1];
       B.floors[0].rooms.filter((r) => !r.block && r.id !== 'G-JOSARENA').forEach((r) => {
         const court = OD && (OD.courts || []).find((item) => item.id === r.id);
         const cafeArea = r.id === 'G-CAFE-LOUNGE';
         const cafeLabel = cafeArea && OD && OD.cafe && OD.cafe.labelAt;
         const selected = state.to && state.to.id === r.id;
         pills.push({
+<<<<<<< Updated upstream
           html: r.name,
           x: cafeLabel ? cafeLabel[0] : court ? court.center[0] : r.rect[0] + r.rect[2] / 2,
           y: cafeLabel ? cafeLabel[1] : court ? court.center[1] + court.width / 2 + 1.5 : r.rect[1] + r.rect[3] / 2,
+=======
+          html: parking ? '<b>P</b>Student Parking' : r.name,
+          x: selected && destinationNode ? destinationNode.x : court ? court.center[0] : r.rect[0] + r.rect[2] / 2,
+          y: selected && destinationNode ? destinationNode.y : court ? court.center[1] + court.width / 2 + 1.5 : r.rect[1] + r.rect[3] / 2,
+>>>>>>> Stashed changes
           offsetY: court ? (court.id === 'G-THROWBALL' ? 28 : -28) : 0,
           z: cafeArea ? 3.2 : r.id === 'G-JOSARENA' ? 5 : 1.5,
           small: !court,
@@ -936,14 +943,23 @@
     }
     if (state.outside && B.blocks) {
       const gi0 = Math.max(0, B.floors.findIndex((f) => f.code === 'G'));
+      const destinationNode = state.res && state.res.path[state.res.path.length - 1];
       const pills = B.blocks.map((bk) => {
         const above = bk.floors.filter((c) => B.floors.findIndex((f) => f.code === c) >= gi0).length;
         const bc = { A: '#d64545', B: '#1e6fd9', C: '#0f8b8d' }[bk.badge] || '#0d4f8b';
-        return { html: `<b style="background:${bc};box-shadow:0 0 0 1px ${bc}">${bk.badge || ''}</b>${bk.name}`, x: bk.rect[0] + bk.rect[2] / 2, y: bk.rect[1] + bk.rect[3] / 2, z: above * H + 6, block: bk.id };
+        const selected = state.to && state.to.block === bk.id && destinationNode;
+        return { html: `<b style="background:${bc};box-shadow:0 0 0 1px ${bc}">${bk.badge || ''}</b>${bk.name}`, x: selected ? destinationNode.x : bk.rect[0] + bk.rect[2] / 2, y: selected ? destinationNode.y : bk.rect[1] + bk.rect[3] / 2, z: selected ? destinationNode.fi * H + 6 : above * H + 6, block: bk.id };
       });
+      B.floors[gi0].rooms.filter((r) => !r.block && r.id !== 'G-JOSARENA').forEach((r) => {
+        const selected = state.to && state.to.id === r.id && destinationNode;
+        pills.push({ html: r.type === 'gate' ? 'Main Entrance' : r.name, x: selected ? destinationNode.x : r.rect[0] + r.rect[2] / 2, y: selected ? destinationNode.y : r.type === 'gate' ? r.rect[1] - 3 : r.rect[1] + r.rect[3] / 2, z: selected ? destinationNode.fi * H + 3 : r.type === 'gate' ? 0 : 3, small: r.type !== 'gate', id: r.id });
+      });
+<<<<<<< Updated upstream
       B.floors[gi0].rooms.filter((r) => !r.block && r.id !== 'G-JOSARENA').forEach((r) => pills.push({ html: r.type === 'gate' ? 'Main Entrance' : r.name, x: r.rect[0] + r.rect[2] / 2, y: r.type === 'gate' ? r.rect[1] - 3 : r.rect[1] + r.rect[3] / 2, z: r.type === 'gate' ? 0 : 3, small: r.type !== 'gate', id: r.id }));
       const amphitheatre = byId.get('G-JOSARENA');
       if (amphitheatre && OD && OD.amphi) pills.push({ html: amphitheatre.name, x: OD.amphi.x + (OD.amphi.stageOffset || 0) / 2, y: OD.amphi.y, z: 4.5, room: amphitheatre.id });
+=======
+>>>>>>> Stashed changes
       pills.forEach((pl) => {
         const d = document.createElement('div');
         d.className = 'lbl pill' + (pl.small ? ' small' : '') + (pl.block ? ' blockpill' : '');
@@ -981,6 +997,7 @@
     if (state.outside) return;
     const f = fidx(state.floor);
     const fl = B.floors[f];
+    const destinationNode = state.res && state.res.path[state.res.path.length - 1];
     const show = state.all ? [] : fl.rooms.filter((rm) => !B.blocks || (rm.type !== 'toilet' && rm.type !== 'staff' && (!state.focusBlock || rm.block === state.focusBlock))).map((rm) => ({ id: rm.id, name: rm.name, no: rm.no, x: rm.rect[0] + rm.rect[2] / 2, y: rm.rect[1] + rm.rect[3] / 2, fi: f }));
     if (!state.all) B.connectors.filter((c) => c.kind === 'stairs' && (!c.floors || c.floors.indexOf(fl.code) >= 0) && !/Fire Exit/.test(c.name) && (!B.blocks || !state.focusBlock || c.block === state.focusBlock)).forEach((c) => show.push({ id: `${c.id}@${fl.code}`, name: c.name.replace(' Staircase', ' stairs'), x: c.rect[0] + c.rect[2] / 2, y: c.rect[1] + c.rect[3] / 2, fi: f }));
     if (state.all && state.res) {
@@ -999,7 +1016,8 @@
       labelsEl.appendChild(d);
       const rm = roomById.get(s.id);
       const prio = (s.id === toId ? 1e6 : 0) + (s.id === fromId ? 5e5 : 0) + (rm ? rm.rect[2] * rm.rect[3] : 10);
-      addLabelNode({ el: d, prio, must: s.id === toId || s.id === fromId }, V(s.x, s.y, s.fi, s.id && s.id.includes('LOBBY') ? 0.4 : 1.4));
+      const labelPosition = s.id === toId && destinationNode ? destinationNode : s;
+      addLabelNode({ el: d, prio, must: s.id === toId || s.id === fromId }, V(labelPosition.x, labelPosition.y, labelPosition.fi, s.id && s.id.includes('LOBBY') ? 0.4 : 1.4));
     });
     labelNodes.sort((a, b) => b.prio - a.prio);
     labelNodes.forEach((n) => { n.w = n.el.offsetWidth; n.h = n.el.offsetHeight; });
@@ -1178,6 +1196,7 @@
       if (lob && (!state.from || state.from.block !== state.to.block)) fromBox.set(lob);
     }
     routeTrimActive = false; routeTrimCursor = null; routeTrimDirection = 1;
+    state.navigationMessage = null;
     state.res = null; state.steps = []; state.activeStep = -1;
     if (state.from && state.to && state.from.id !== state.to.id) {
       const opts = { avoidStairs: $('noStairs').checked, avoidLifts: $('noLifts').checked };
@@ -1261,9 +1280,23 @@
     $('empty').hidden = !!state.res;
     $('summary').hidden = !state.res;
     $('cancelRoute').hidden = !(state.from && state.to);
-    if (state.from && state.to && !state.res) {
+    $('destinationDetails').hidden = !state.to;
+    if (state.to) {
+      $('destinationName').textContent = `${state.to.no ? state.to.no + ' · ' : ''}${state.to.name}`;
+      const block = blockById(state.to.block);
+      $('destinationLocation').textContent = block
+        ? `${block.name} · ${floorLabel(state.to.floor, state.to.block)}`
+        : `${state.to.type === 'gate' ? 'Campus entrance' : 'Campus'} · ${floorLabel(state.to.floor, state.to.block)}`;
+    }
+    if (state.navigationMessage) {
       $('empty').hidden = false;
-      $('empty').textContent = state.from.id === state.to.id ? 'You are already there.' : 'No connected mapped path was found with these options. Try allowing stairs or lifts; missing campus links and entrances need field verification.';
+      $('empty').textContent = state.navigationMessage;
+    } else if (state.from && state.to && !state.res) {
+      $('empty').hidden = false;
+      $('empty').textContent = state.from.id === state.to.id ? 'You are already there.' : 'No valid campus-only path is mapped between these locations. Check that both points are inside the campus boundary and connected to a verified walkway.';
+    } else if (state.to && !state.from) {
+      $('empty').hidden = false;
+      $('empty').textContent = 'Choose a starting point to navigate to this destination.';
     } else if (!state.res && state.from && !state.to && B.blocks) {
       showWhereTo();
     } else if (!state.res) {
@@ -1770,6 +1803,7 @@
     closeDrawer() { if (isPhone()) openDrawer(false); },
     setCameraView,
     getRoute() { return { res: state.res, steps: state.steps, from: state.from, to: state.to }; },
+    showNavigationError(message) { state.navigationMessage = message; renderSteps(); },
     onRoute(cb) { routeListeners.push(cb); },
     showYou(pos, navigation) {
       youPos = pos; you.visible = !!pos;

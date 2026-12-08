@@ -65,6 +65,9 @@ h1 { font-family: var(--f-display); font-weight: 800; font-size: 22px; letter-sp
 .opts input { accent-color: var(--exit); }
 
 .summary { display: flex; align-items: baseline; gap: 12px; padding-block: 14px 6px; flex-wrap: wrap; }
+.destination-details { display: grid; gap: 3px; margin-block: 8px; padding: 10px 12px; border: 1px solid var(--rule); border-left: 3px solid var(--brand); border-radius: 10px; background: var(--field); }
+.destination-details b { font-size: 14px; }
+.destination-details small { color: var(--ink-2); line-height: 1.4; }
 .summary .big { font-family: var(--f-display); font-weight: 700; font-size: 26px; font-variant-numeric: tabular-nums; }
 .summary .meta { color: var(--ink-2); font-size: 13px; }
 .steps-wrap { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; }
@@ -178,7 +181,7 @@ li[data-icon="lift"] .ico, li[data-icon="stairs"] .ico { background: var(--ink);
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .panel.walking .route-form { display: none; }
 .panel.walking .summary { display: flex; align-items: center; padding-block: 8px 0; }
-.panel.walking .summary > .big, .panel.walking .summary > .meta, .panel.walking .summary .walkbtn { display: none; }
+.panel.walking .summary > .big, .panel.walking .summary > .meta { display: none; }
 .panel-head { display: flex; align-items: start; justify-content: space-between; gap: 8px; }
 .drawer-close, .drawer-btn { display: none; }
 .topbar { position: absolute; left: max(16px, env(safe-area-inset-left, 0px)); top: 12px; display: flex; gap: 8px; align-items: center; z-index: 2; }
@@ -203,6 +206,7 @@ li[data-icon="lift"] .ico, li[data-icon="stairs"] .ico { background: var(--ink);
   .walkchip { display: grid; gap: 8px; position: absolute; left: max(12px, env(safe-area-inset-left, 0px)); right: 64px; bottom: max(12px, env(safe-area-inset-bottom, 0px)); background: var(--panel); border: 1px solid var(--rule); border-radius: 12px; padding: 10px 12px; box-shadow: var(--shadow); z-index: 3; }
   .walkchip[hidden] { display: none !important; }
   .wc-row { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; font-size: 14px; line-height: 1.35; }
+  .wc-row.wc-destination { justify-content: space-between; color: var(--ink-2); font-size: 12px; }
   .wc-row b { font-family: var(--f-display); font-size: 17px; }
   .wc-btns { justify-content: flex-end; }
   .wc-btns .btn.primary { flex: 1; padding: 10px; }
@@ -574,13 +578,17 @@ li[data-icon="end"] .ico { background: linear-gradient(135deg, #347fe8, #218eb8)
       <span class="big" id="sumMetres"></span>
       <span class="meta" id="sumMeta"></span>
     </div>
+    <div class="destination-details" id="destinationDetails" hidden aria-live="polite">
+      <b id="destinationName"></b>
+      <small id="destinationLocation"></small>
+    </div>
     <div class="summary-actions">
       <button class="btn home-btn" id="homeBtn" type="button" aria-label="Return to campus home">
         <svg viewBox="0 0 16 16" aria-hidden="true"><path d="m2 7 6-5 6 5M4 6v8h8V6M6.5 14V9h3v5"/></svg>
         <span>Home</span>
       </button>
       <button class="btn cancel-btn" id="cancelRoute" type="button" hidden>Cancel Navigation</button>
-      <button class="btn primary walkbtn" id="walkBtn" type="button" hidden>Start walking</button>
+      <button class="btn primary walkbtn" id="walkBtn" type="button" hidden>START NAVIGATION</button>
     </div>
     <div class="steps-wrap">
       <ol class="steps" id="steps"></ol>
@@ -616,11 +624,12 @@ li[data-icon="end"] .ico { background: linear-gradient(135deg, #347fe8, #218eb8)
     <div class="outside-hint" id="outsideHint" hidden>Tap a building to get directions · AB-I, AB-II, AB-III and Admin open inside</div>
     <div class="walkchip" id="walkChip" hidden aria-live="polite">
       <div class="wc-row"><b id="wcHead"></b><span id="wcText"></span></div>
+      <div class="wc-row wc-destination"><span id="wcDestination"></span><span id="wcRemaining"></span></div>
       <div class="wc-row wc-btns">
         <button class="btn primary" id="wcFloor" hidden>I'm on floor 3</button>
         <button class="btn" id="wcIndicatorOpen" type="button" aria-label="Choose Navigation Icon">Icon</button>
         <button class="btn dirbtn" id="wcDir" aria-label="Change walking direction">▲ Forward</button>
-        <button class="btn" id="wcStop">Stop</button>
+        <button class="btn" id="wcStop">END NAVIGATION</button>
       </div>
     </div>
     <nav class="rail" id="rail" aria-label="Floors"></nav>

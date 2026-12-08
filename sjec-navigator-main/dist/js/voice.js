@@ -54,9 +54,28 @@
     te: { ask: 'వాయిస్‌తో అడగండి', listening: 'వింటున్నాను… మాట్లాడండి', thinking: 'వెతుకుతున్నాను…', said: 'మీరు చెప్పింది', nosupport: 'ఈ బ్రౌజర్‌లో వాయిస్ శోధన అందుబాటులో లేదు. బదులుగా టైప్ చేయండి.', denied: 'మైక్రోఫోన్ అనుమతి లేదు. బ్రౌజర్‌లో అనుమతించండి లేదా టైప్ చేయండి.', hint: 'ఉదా: "గ్రంథాలయం ఎక్కడ?" లేదా "గది 3702"', type: 'లేదా ఇక్కడ ఏ భాషలోనైనా టైప్ చేయండి…', mean: 'మీరు ఉద్దేశించింది', reply: '{name} {floor}లో ఉంది. మ్యాప్‌లోని ఆకుపచ్చ మార్గాన్ని అనుసరించండి.', voiceUnavailable: 'ఈ పరికరంలో తెలుగు వాయిస్ అందుబాటులో లేదు. సమాధానాన్ని తెరపై చదవండి.' },
   };
 
+  const ROUTE_STATUS = {
+    en: { chooseStart: 'Choose a starting point to get directions to {name}.', noRoute: 'No mapped pedestrian route is available to {name}. Choose another starting point or report the missing path.', alreadyAt: 'You are already at {name}.' },
+    kn: { chooseStart: '{name}ಗೆ ದಾರಿ ಪಡೆಯಲು ಆರಂಭದ ಸ್ಥಳವನ್ನು ಆಯ್ಕೆಮಾಡಿ.', noRoute: '{name}ಗೆ ನಕ್ಷೆಯಲ್ಲಿ ಪಾದಚಾರಿ ಮಾರ್ಗ ಲಭ್ಯವಿಲ್ಲ. ಬೇರೆ ಆರಂಭದ ಸ್ಥಳವನ್ನು ಆಯ್ಕೆಮಾಡಿ.', alreadyAt: 'ನೀವು ಈಗಾಗಲೇ {name}ನಲ್ಲಿ ಇದ್ದೀರಿ.' },
+    hi: { chooseStart: '{name} तक दिशा पाने के लिए शुरुआती स्थान चुनें।', noRoute: '{name} तक कोई पैदल मार्ग नक्शे में उपलब्ध नहीं है। कोई अन्य शुरुआती स्थान चुनें।', alreadyAt: 'आप पहले से {name} पर हैं।' },
+    ml: { chooseStart: '{name}-ലേക്ക് വഴികാട്ടാൻ ആരംഭസ്ഥലം തിരഞ്ഞെടുക്കുക.', noRoute: '{name}-ലേക്ക് മാപ്പിൽ നടപ്പാത ലഭ്യമല്ല. മറ്റൊരു ആരംഭസ്ഥലം തിരഞ്ഞെടുക്കുക.', alreadyAt: 'നിങ്ങൾ ഇതിനകം {name}-ലാണ്.' },
+    te: { chooseStart: '{name}కు దారి చూపడానికి ప్రారంభ స్థానాన్ని ఎంచుకోండి.', noRoute: '{name}కు మ్యాప్‌లో నడక మార్గం లేదు. వేరే ప్రారంభ స్థానాన్ని ఎంచుకోండి.', alreadyAt: 'మీరు ఇప్పటికే {name} వద్ద ఉన్నారు.' },
+  };
+  const ROUTE_COLOR = {
+    en: ['green line', 'blue route'],
+    kn: ['ಹಸಿರು ಗೆರೆಯನ್ನು', 'ನೀಲಿ ಮಾರ್ಗವನ್ನು'],
+    hi: ['हरी लाइन', 'नीली रेखा'],
+    ml: ['പച്ച വര', 'നീല വര'],
+    te: ['ఆకుపచ్చ మార్గాన్ని', 'నీలి మార్గాన్ని'],
+  };
+  const routeColorText = (text) => {
+    const [oldColor, newColor] = ROUTE_COLOR[lang];
+    return String(text).replaceAll(oldColor, newColor);
+  };
+
   // campus replies name the block too
   const BLOCK_REPLY = {
-    en: '{name} is in the {block}, {floor}. Follow the green line on the map.',
+    en: '{name} is in the {block}, {floor}. Follow the blue route on the map.',
     hi: '{name} {block} में, {floor} पर है। नक्शे पर हरी लाइन का पालन करें।',
     kn: '{name} {block}ದ {floor}ಯಲ್ಲಿದೆ. ನಕ್ಷೆಯಲ್ಲಿನ ಹಸಿರು ಗೆರೆಯನ್ನು ಅನುಸರಿಸಿ.',
     ml: '{name}: {block}, {floor}യിൽ. മാപ്പിലെ പച്ച വര പിന്തുടരുക.',
@@ -65,7 +84,7 @@
 
   // outdoor places and buildings without floors
   const OUT_REPLY = {
-    en: '{name}: follow the green line on the map.',
+    en: '{name}: follow the blue route on the map.',
     hi: '{name}: नक्शे पर हरी लाइन का पालन करें।',
     kn: '{name}: ನಕ್ಷೆಯಲ್ಲಿನ ಹಸಿರು ಗೆರೆಯನ್ನು ಅನುಸರಿಸಿ.',
     ml: '{name}: മാപ്പിലെ പച്ച വര പിന്തുടരുക.',
@@ -253,15 +272,23 @@
     const room = direct || (dept ? nearestRoom(dept) : null);
     if (direct) dept = '*';
     if (room) NAV.setDestination(room.id);
-    const text = serverReply && dept ? serverReply.text : replyText(room ? dept : null, room, lang);
+    const route = room && NAV.getRoute();
+    const status = !room ? null
+      : !route.from ? ROUTE_STATUS[lang].chooseStart
+        : route.from.id === route.to.id ? ROUTE_STATUS[lang].alreadyAt
+          : !route.res ? ROUTE_STATUS[lang].noRoute
+            : null;
+    const text = status
+      ? status.replace('{name}', roomName(room))
+      : routeColorText(serverReply && dept ? serverReply.text : replyText(room ? dept : null, room, lang));
     let html = heard ? `<div class="v-heard">${t.said}: “${esc(heard)}”</div>` : '';
     html += `<div class="v-reply">${esc(text)}</div>`;
     if (alternatives && alternatives.length) {
       html += `<div class="v-alts">${t.mean}: ` + alternatives.map((a) => `<button type="button" data-d="${a}">${esc(deptName(a, lang))}</button>`).join('') + '</div>';
     }
-    const spoken = speak(text, lang, serverReply && serverReply.audio);
+    const spoken = speak(text, lang, !status && serverReply && serverReply.audio);
     if (lang === 'te' && !spoken) html += `<div class="v-hint">${esc(UI.te.voiceUnavailable)}</div>`;
-    out(html, room ? 'ok' : 'warn');
+    out(html, room && !status ? 'ok' : 'warn');
     box.querySelectorAll('.v-alts button').forEach((b) => b.onclick = () => go(b.dataset.d, '', [], null));
     if (room) NAV.closeDrawer && NAV.closeDrawer();
   }

@@ -27,9 +27,16 @@ Routing
   Every selected graph edge is returned with its distance; the displayed distance is summed from those same edges.
   Lift waiting time affects the time estimate, not the route distance. Cross-building trips cannot shortcut through
   unrelated building corridors. Routes are rendered along the returned graph nodes without smoothing shortcuts.
+- Campus navigation uses mapped pedestrian ways plus walkable OSM road classes (residential, service, unclassified and
+  tertiary); the `ped` flag selects map styling and is not an access restriction. Paths are clipped to the authoritative
+  campus polygon and validated edge-by-edge. Routes outside the boundary or through mapped buildings and restricted
+  grounds are rejected. If an entrance is disconnected, navigation reports that no campus-only path is mapped rather
+  than drawing a fallback route.
 - The campus data combines OpenStreetMap roads, plan-derived indoor corridors and a small set of manually
-  field-checked paths. Some building entrances and road connections are inferred, and the graph still has
-  disconnected components. The map and routes are therefore illustrative, not survey-verified navigation;
+  field-checked paths. Building-side entrance estimates are explicitly marked unverified and are not
+  auto-connected to nearby paths. Plan-derived entrances connect to mapped paths only when the join falls
+  within the mapped path width. The graph still has disconnected components. The map and routes are
+  therefore illustrative, not survey-verified navigation;
   confirm pedestrian access, entrances and missing connections on site. A disconnected destination is reported
   instead of being joined by a straight-line fallback.
 
@@ -53,7 +60,8 @@ Files
 - `tools/plans/`          scripts that traced those floors from the PDF drawings (`config.py` holds the hand-drawn corridors)
 - `js/outdoor.js`         draws the campus; `js/app.js` map + UI; `js/graph.js` routing; `js/tracking.js` steps
 
-Rebuild after changing data:  `python tools/build_sjec_outdoor.py`  then  `npm run build:campus-data`
+Rebuild after changing data:  `python tools/build_sjec_outdoor.py` (visual roads plus campus-clipped navigation
+roads) then `npm run build:campus-data`
 (the first needs `pip install shapely`).
 To re-trace the plans: put the Admin/AB-I plans PDF as `tools/plans/admin_ab1_plans.pdf` and the AB-II one as `tools/plans/ab2_plans.pdf`, then `cd tools/plans && python build_blocks.py`
 (needs `pdftotext`/`pdftoppm`, `pip install opencv-python shapely`) (it rewrites `tools/sjec_plans.json`).

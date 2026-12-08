@@ -131,6 +131,153 @@ test('room destinations route to the configured door instead of the room centre'
   assert.equal(destination.id, 'target#door');
   assert.equal(destination.kind, 'door');
   assert.deepEqual([destination.x, destination.y], [2, 0]);
+  assert.equal(route.distance, 1);
   assert.equal(route.path.some((node) => node.id === 'target'), false);
   assert.match(steps[steps.length - 1].text, /arrived at Target Room/);
+});
+
+test('room-to-room routes start and end at doors and reverse over the same path', () => {
+  const building = {
+    floors: [{
+      code: 'G',
+      rooms: [
+        { id: 'A', name: 'Room A', rect: [0, 0, 2, 2], door: [1, 2] },
+        { id: 'B', name: 'Room B', rect: [8, 0, 2, 2], door: [9, 2] },
+      ],
+      corridors: [{ a: [1, 2], b: [9, 2], zone: 'walkway' }],
+    }],
+    connectors: [],
+  };
+  const graph = NavGraph.build(building);
+  const forward = NavGraph.route(graph, 'A', 'B');
+  const reverse = NavGraph.route(graph, 'B', 'A');
+
+  assert.ok(forward && reverse);
+  assert.equal(forward.path[0].id, 'A#door');
+  assert.equal(forward.path.at(-1).id, 'B#door');
+  assert.equal(reverse.path[0].id, 'B#door');
+  assert.equal(reverse.path.at(-1).id, 'A#door');
+  assert.equal(forward.distance, reverse.distance);
+  assert.deepEqual(Array.from(reverse.path, (node) => node.id), Array.from(forward.path, (node) => node.id).reverse());
+  assert.deepEqual(Array.from(reverse.edges, (edge) => [edge.from, edge.to]), Array.from(forward.edges, (edge) => [edge.to, edge.from]).reverse());
+  assert.match(NavGraph.directions(graph, forward, building)[0].text, /Start at Room A/);
+  assert.match(NavGraph.directions(graph, forward, building)[1].text, /Leave Room A/);
+});
+
+test('campus routing rejects a segment that exits a concave boundary between valid endpoints', () => {
+  const building = {
+    outdoorScene: true,
+    campusBoundary: [[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]],
+    blocks: [],
+    floors: [{
+      code: 'G',
+      rooms: [],
+      corridors: [
+        { a: [8, 2], b: [2, 8], zone: 'walkway' },
+        { a: [8, 2], b: [2, 2], zone: 'walkway' },
+        { a: [2, 2], b: [2, 8], zone: 'walkway' },
+      ],
+    }],
+    connectors: [
+      { id: 'start', kind: 'stairs', door: [8, 2], floors: ['G'] },
+      { id: 'target', kind: 'stairs', door: [2, 8], floors: ['G'] },
+      { id: 'outside', kind: 'stairs', door: [8, 8], floors: ['G'] },
+    ],
+  };
+  const graph = NavGraph.build(building);
+
+  assert.equal(NavGraph.route(graph, 'start@G', 'target@G').distance, 12);
+  assert.equal(graph.nodes.has('outside@G'), false);
+  assert.equal(NavGraph.route(graph, 'start@G', 'outside@G'), null);
+  assert.ok(graph.rejectedEdges > 0);
+});
+
+test('campus routing rejects walkable links that cross a building footprint', () => {
+  const building = {
+    outdoorScene: true,
+    campusBoundary: [[0, 0], [20, 0], [20, 20], [0, 20]],
+    blocks: [{ id: 'BLDG', outline: [[8, 0], [12, 0], [12, 20], [8, 20]] }],
+    floors: [{
+      code: 'G',
+      rooms: [],
+      corridors: [{ a: [2, 10], b: [18, 10], zone: 'walkway' }],
+    }],
+    connectors: [
+      { id: 'start', kind: 'stairs', door: [2, 10], floors: ['G'] },
+      { id: 'target', kind: 'stairs', door: [18, 10], floors: ['G'] },
+    ],
+  };
+  const graph = NavGraph.build(building);
+
+  assert.equal(NavGraph.route(graph, 'start@G', 'target@G'), null);
+  assert.ok(graph.rejectedEdges > 0);
+});
+
+test('mapped entrance connectors retain their building zone through graph construction', () => {
+  const building = {
+    outdoorScene: true,
+    campusBoundary: [[0, 0], [10, 0], [10, 6], [0, 6]],
+    blocks: [{ id: 'HOSTEL', indoor: false, outline: [[2, 1], [4, 1], [4, 3], [2, 3]] }],
+    floors: [{
+      code: 'G',
+      rooms: [
+        { id: 'HOSTEL-ENT', block: 'HOSTEL', type: 'lobby', landmark: true, rect: [3, 1.5, 1, 1], door: [3.8, 2] },
+        { id: 'GATE', type: 'gate', landmark: true, rect: [8, 1.5, 1, 1], door: [8.5, 2] },
+      ],
+      corridors: [
+        { a: [3.8, 2], b: [5, 2], zone: 'walkway', kind: 'entrance', entranceBlock: 'HOSTEL' },
+        { a: [5, 2], b: [8.5, 2], zone: 'walkway' },
+      ],
+    }],
+    connectors: [],
+  };
+  const graph = NavGraph.build(building);
+  const route = NavGraph.route(graph, 'HOSTEL-ENT', 'GATE');
+
+  assert.ok(route);
+  assert.equal(route.path.at(-1).id, 'GATE#door');
+  assert.ok(graph.nodes.has('G:3.80,2.00'));
+  assert.ok(route.edges.some((edge) => edge.kind === 'entrance' && edge.zone === 'HOSTEL'));
+
+  const obstructed = NavGraph.build({
+    ...building,
+    blocks: [...building.blocks, { id: 'OTHER', outline: [[5.5, 1], [6.5, 1], [6.5, 3], [5.5, 3]] }],
+  });
+  assert.equal(NavGraph.route(obstructed, 'HOSTEL-ENT', 'GATE'), null);
+});
+
+test('unverified building-side estimates do not auto-connect to nearby paths', () => {
+  const graph = NavGraph.build({
+    outdoorScene: true,
+    campusBoundary: [[0, 0], [10, 0], [10, 6], [0, 6]],
+    blocks: [{ id: 'BLDG', indoor: false, outline: [[2, 1], [4, 1], [4, 3], [2, 3]] }],
+    floors: [{
+      code: 'G',
+      rooms: [
+        { id: 'ESTIMATED-ENT', block: 'BLDG', entranceVerified: false, type: 'lobby', landmark: true, rect: [2, 1.5, 1, 1], door: [3.9, 2] },
+        { id: 'GATE', type: 'gate', landmark: true, rect: [7, 1.5, 1, 1], door: [7.5, 2] },
+      ],
+      corridors: [{ a: [4.1, 2], b: [7.5, 2], zone: 'walkway' }],
+    }],
+    connectors: [],
+  });
+
+  assert.equal(NavGraph.route(graph, 'ESTIMATED-ENT', 'GATE'), null);
+  assert.ok(graph.adj.get('ESTIMATED-ENT#door').every((edge) => graph.nodes.get(edge.to).kind !== 'corridor'));
+});
+
+test('campus routes are revalidated after pathfinding before being returned', () => {
+  const graph = NavGraph.build({
+    outdoorScene: true,
+    campusBoundary: [[0, 0], [10, 0], [10, 4], [4, 4], [4, 10], [0, 10]],
+    blocks: [],
+    floors: [{ code: 'G', rooms: [], corridors: [] }],
+    connectors: [
+      { id: 'start', kind: 'stairs', door: [8, 2], floors: ['G'] },
+      { id: 'target', kind: 'stairs', door: [2, 8], floors: ['G'] },
+    ],
+  });
+  graph.adj.get('start@G').push({ to: 'target@G', distance: 1, kind: 'walk', zone: 'walkway' });
+
+  assert.equal(NavGraph.route(graph, 'start@G', 'target@G'), null);
 });

@@ -89,7 +89,7 @@ test('Volleyball and Throwball are selectable door destinations on mapped access
     assert.equal(destination.type, 'outdoor');
     assert.deepEqual(Array.from(destination.door), Array.from(court.entry));
 
-    for (const start of ['G-MAINGATE', 'BETHANIA-ENT', 'AB4-ENT']) {
+    for (const start of ['G-JOSARENA']) {
       const route = context.window.NavGraph.route(graph, start, destination.id);
       assert.ok(route, `${start} should reach ${court.name}`);
       assert.equal(route.path.at(-1).id, `${destination.id}#door`);

@@ -5,6 +5,71 @@
  */
 window.NavGraph = (function () {
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const BOUNDARY_TOLERANCE = 0.025;
+  const cross = (a, b) => a[0] * b[1] - a[1] * b[0];
+
+  function pointOnSegment(point, a, b, tolerance = BOUNDARY_TOLERANCE) {
+    const dx = b[0] - a[0], dy = b[1] - a[1], length2 = dx * dx + dy * dy || 1;
+    const t = Math.max(0, Math.min(1, ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length2));
+    return Math.hypot(point[0] - a[0] - t * dx, point[1] - a[1] - t * dy) <= tolerance;
+  }
+
+  function pointInPolygon(point, polygon) {
+    let inside = false;
+    for (let i = 0, j = polygon.length - 1; i < polygon.length; j = i++) {
+      const a = polygon[i], b = polygon[j];
+      if ((a[1] > point[1]) !== (b[1] > point[1])
+        && point[0] < (b[0] - a[0]) * (point[1] - a[1]) / (b[1] - a[1]) + a[0]) inside = !inside;
+    }
+    return inside;
+  }
+
+  function pointWithinBoundary(point, boundary) {
+    return pointInPolygon(point, boundary) || boundary.some((a, i) => pointOnSegment(point, a, boundary[(i + 1) % boundary.length]));
+  }
+
+  function segmentCuts(a, b, polygon) {
+    const r = [b[0] - a[0], b[1] - a[1]], length2 = r[0] * r[0] + r[1] * r[1] || 1;
+    const cuts = [0, 1];
+    for (let i = 0; i < polygon.length; i++) {
+      const c = polygon[i], d = polygon[(i + 1) % polygon.length];
+      const s = [d[0] - c[0], d[1] - c[1]], q = [c[0] - a[0], c[1] - a[1]], denominator = cross(r, s);
+      if (Math.abs(denominator) < 1e-10) {
+        if (Math.abs(cross(q, r)) > BOUNDARY_TOLERANCE * Math.sqrt(length2)) continue;
+        for (const point of [c, d]) {
+          const t = ((point[0] - a[0]) * r[0] + (point[1] - a[1]) * r[1]) / length2;
+          if (t >= -1e-9 && t <= 1 + 1e-9) cuts.push(Math.max(0, Math.min(1, t)));
+        }
+        continue;
+      }
+      const t = cross(q, s) / denominator, u = cross(q, r) / denominator;
+      if (t >= -1e-9 && t <= 1 + 1e-9 && u >= -1e-9 && u <= 1 + 1e-9) cuts.push(Math.max(0, Math.min(1, t)));
+    }
+    cuts.sort((x, y) => x - y);
+    return cuts.filter((t, i) => i === 0 || t - cuts[i - 1] > 1e-8);
+  }
+
+  function segmentWithinBoundary(a, b, boundary) {
+    const start = [a.x, a.y], end = [b.x, b.y];
+    if (!pointWithinBoundary(start, boundary) || !pointWithinBoundary(end, boundary)) return false;
+    const cuts = segmentCuts(start, end, boundary);
+    for (let i = 1; i < cuts.length; i++) {
+      const t = (cuts[i - 1] + cuts[i]) / 2;
+      if (!pointWithinBoundary([start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t], boundary)) return false;
+    }
+    return true;
+  }
+
+  function segmentCrossesPolygonInterior(a, b, polygon) {
+    const start = [a.x, a.y], end = [b.x, b.y];
+    const cuts = segmentCuts(start, end, polygon);
+    for (let i = 1; i < cuts.length; i++) {
+      const t = (cuts[i - 1] + cuts[i]) / 2;
+      const point = [start[0] + (end[0] - start[0]) * t, start[1] + (end[1] - start[1]) * t];
+      if (pointInPolygon(point, polygon) && !polygon.some((p, j) => pointOnSegment(point, p, polygon[(j + 1) % polygon.length], 1e-6))) return true;
+    }
+    return false;
+  }
 
   function push(queue, item) {
     let i = queue.length;
@@ -45,14 +110,39 @@ window.NavGraph = (function () {
   }
 
   function build(B) {
+    const campusBoundary = B.campusBoundary || null;
+    if (B.outdoorScene && (!Array.isArray(campusBoundary) || campusBoundary.length < 3
+      || campusBoundary.some((p) => !Array.isArray(p) || p.length !== 2 || !p.every(Number.isFinite)))) {
+      throw new TypeError('Campus navigation requires a valid campusBoundary polygon');
+    }
     const nodes = new Map();   // id -> {id, floor, fi, x, y, kind, ref}
     const adj = new Map();     // id -> [{to, w, kind}]
     const places = [];         // searchable destinations / start points
+    const blocksById = new Map((B.blocks || []).map((block) => [block.id, block]));
+    const campusObstacles = B.campusObstacles || [];
+    let rejectedEdges = 0;
+    const crossesObstacle = (start, end, zone) =>
+      (B.blocks || []).some((block) => block.id !== zone && segmentCrossesPolygonInterior(start, end, block.outline))
+      || campusObstacles.some((polygon) => segmentCrossesPolygonInterior(start, end, polygon));
+    const validateEdge = (start, end, edge) => {
+      if (!campusBoundary) return true;
+      const zoneBlock = blocksById.get(edge.zone);
+      if (edge.kind === 'entrance') {
+        return segmentWithinBoundary(start, end, campusBoundary) && !crossesObstacle(start, end, edge.zone);
+      }
+      return segmentWithinBoundary(start, end, campusBoundary)
+        && (edge.kind !== 'walk' || ((!zoneBlock || segmentWithinBoundary(start, end, zoneBlock.outline))
+          && !crossesObstacle(start, end, edge.zone)));
+    };
 
     const addNode = (n) => { nodes.set(n.id, n); adj.set(n.id, []); return n; };
     const link = (a, b, distance, kind, zone = null) => {
       if (!adj.has(a) || !adj.has(b)) throw new Error(`Cannot connect missing graph node: ${a} -> ${b}`);
       if (!Number.isFinite(distance) || distance < 0) throw new RangeError(`Invalid route distance for ${a} -> ${b}: ${distance}`);
+      if (!validateEdge(nodes.get(a), nodes.get(b), { kind, zone })) {
+        rejectedEdges++;
+        return;
+      }
       adj.get(a).push({ to: b, distance, kind, zone });
       adj.get(b).push({ to: a, distance, kind, zone });
     };
@@ -61,7 +151,6 @@ window.NavGraph = (function () {
     // A corridor is [[x,y],[x,y]] or {a:[x,y], b:[x,y], zone} - zone = block id or 'walkway'.
     const segsOf = (F) => (F.corridors || B.corridors).map((s) => (Array.isArray(s) ? { a: s[0], b: s[1] } : s));
     const servesFloor = (c, code) => !c.floors || c.floors.indexOf(code) >= 0;
-
     B.floors.forEach((F, fi) => {
       // things on this floor that must connect to a corridor
       const attach = [];
@@ -83,14 +172,22 @@ window.NavGraph = (function () {
       // split each corridor at the projections of everything attached to it
       const cuts = SEGS.map((seg) => [{ x: seg.a[0], y: seg.a[1], t: 0 }, { x: seg.b[0], y: seg.b[1], t: 1 }]);
       const attachTo = []; // [nodeId, corridorIndex, point]
-      const maxSnapDistance = B.outdoorScene && F.code === 'G' ? 3 : Infinity;
       attach.forEach((n) => {
+        if (n.ref && n.ref.entranceVerified === false) return;
+        const block = blocksById.get(n.ref && n.ref.block);
+        const eligibleSegments = SEGS.filter((seg) => {
+          if (!B.blocks) return true;
+          if (block) return block.indoor ? seg.zone === block.id : seg.zone === 'walkway' || seg.zone === 'outer';
+          return seg.zone === 'walkway' || seg.zone === 'outer';
+        });
         let best = null;
-        SEGS.forEach((seg, ci) => {
+        eligibleSegments.forEach((seg) => {
+          const ci = SEGS.indexOf(seg);
           const p = projectOnSeg([n.x, n.y], seg.a, seg.b);
           const d = Math.hypot(p.x - n.x, p.y - n.y);
           if (!best || d < best.d) best = { d, ci, p };
         });
+        const maxSnapDistance = B.outdoorScene && F.code === 'G' ? 3 : Infinity;
         if (!best || best.d > maxSnapDistance) return;
         cuts[best.ci].push(best.p);
         attachTo.push([n.id, best.ci, best.p]);
@@ -115,16 +212,20 @@ window.NavGraph = (function () {
       // create corridor nodes (merged by position) and chain them
       const key = (p) => `${F.code}:${p.x.toFixed(2)},${p.y.toFixed(2)}`;
       const cnode = (p, zone) => nodes.get(key(p)) || addNode({ id: key(p), floor: F.code, fi, x: +p.x.toFixed(2), y: +p.y.toFixed(2), kind: 'corridor', zone: zone === 'outer' ? 'walkway' : (zone || null) });
+      const segmentZone = (segment) => segment.kind === 'entrance' ? (segment.entranceBlock || segment.zone) : segment.zone;
       cuts.forEach((list, ci) => {
         list.sort((a, b) => a.t - b.t);
         for (let i = 1; i < list.length; i++) {
-          const a = cnode(list[i - 1], SEGS[ci].zone), b = cnode(list[i], SEGS[ci].zone);
-          if (a.id !== b.id) link(a.id, b.id, dist(a, b), 'walk', SEGS[ci].zone);
+          const zone = segmentZone(SEGS[ci]);
+          const a = cnode(list[i - 1], zone), b = cnode(list[i], zone);
+          if (a.id !== b.id) link(a.id, b.id, dist(a, b), SEGS[ci].kind || 'walk', zone);
         }
       });
       attachTo.forEach(([id, ci, p]) => {
-        const c = cnode(p, SEGS[ci].zone), n = nodes.get(id);
-        if (c.id !== id) link(id, c.id, dist(n, c), 'walk', SEGS[ci].zone);
+        const zone = segmentZone(SEGS[ci]);
+        const c = cnode(p, zone), n = nodes.get(id);
+        const kind = n.kind === 'door' && SEGS[ci].kind === 'entrance' ? 'entrance' : 'walk';
+        if (c.id !== id) link(id, c.id, dist(n, c), kind, zone);
       });
     });
 
@@ -146,26 +247,48 @@ window.NavGraph = (function () {
       }
     });
 
-    return { nodes, adj, places, blockIds: new Set((B.blocks || []).map((block) => block.id)) };
+    if (campusBoundary) {
+      for (const [id, node] of nodes) {
+        const point = [node.x, node.y];
+        const containingBlock = node.kind === 'corridor' && (B.blocks || []).find((block) => pointInPolygon(point, block.outline));
+        if (!pointWithinBoundary(point, campusBoundary) || (containingBlock && node.zone !== containingBlock.id)) {
+          nodes.delete(id);
+          adj.delete(id);
+        }
+      }
+      for (const [id, edges] of adj) {
+        const start = nodes.get(id);
+        adj.set(id, edges.filter((edge) => {
+          const end = nodes.get(edge.to);
+          return !!end && validateEdge(start, end, edge);
+        }));
+      }
+    }
+
+    return { nodes, adj, places, rejectedEdges, campusBoundary, blockIds: new Set((B.blocks || []).map((block) => block.id)), validateEdge };
   }
 
   // Dijkstra with options: {avoidStairs, avoidLifts}
   function route(g, from, to, opts = {}) {
     if (!g.nodes.has(from) || !g.nodes.has(to)) return null;
+    const origin = g.nodes.get(from);
+    const start = origin.kind === 'room' && g.nodes.has(`${from}#door`) ? `${from}#door` : from;
     const destination = g.nodes.get(to);
     const target = destination.kind === 'room' && g.nodes.has(`${to}#door`) ? `${to}#door` : to;
-    const D = new Map([[from, 0]]), prev = new Map(), prevEdge = new Map();
-    const endpointBlocks = new Set([from, target].map((id) => {
+    const reverseRoute = start.localeCompare(target) > 0;
+    const routeStart = reverseRoute ? target : start, routeTarget = reverseRoute ? start : target;
+    const D = new Map([[routeStart, 0]]), prev = new Map(), prevEdge = new Map();
+    const endpointBlocks = new Set([routeStart, routeTarget].map((id) => {
       const n = g.nodes.get(id);
       const block = (n.zone && n.zone !== 'walkway' ? n.zone : null) || (n.ref && n.ref.block);
       return block && g.blockIds && g.blockIds.has(block) ? block : null;
     }).filter(Boolean));
     const pq = [];
-    push(pq, { distance: 0, id: from });
+    push(pq, { distance: 0, id: routeStart });
     while (pq.length) {
       const current = pop(pq), { distance: d, id: u } = current;
       if (d > D.get(u)) continue;
-      if (u === target) break;
+      if (u === routeTarget) break;
       for (const e of g.adj.get(u)) {
         if (opts.avoidStairs && e.kind === 'stairs') continue;
         if (opts.avoidLifts && e.kind === 'lift') continue;
@@ -179,17 +302,25 @@ window.NavGraph = (function () {
         }
       }
     }
-    if (!D.has(target)) return null;
-    const pathIds = [target], edges = [];
-    for (let c = target; c !== from;) {
+    if (!D.has(routeTarget)) return null;
+    const pathIds = [routeTarget], edges = [];
+    for (let c = routeTarget; c !== routeStart;) {
       const edge = prevEdge.get(c);
-      if (!edge || edge.to !== c) throw new Error(`Broken predecessor chain while reconstructing route to ${target}`);
+      if (!edge || edge.to !== c) throw new Error(`Broken predecessor chain while reconstructing route to ${routeTarget}`);
       edges.unshift(edge);
       c = prev.get(c);
+      if (!c) throw new Error(`Missing predecessor while reconstructing route to ${routeTarget}`);
       pathIds.unshift(c);
     }
-    const distance = D.get(to);
-    return { path: pathIds.map((id) => g.nodes.get(id)), edges, distance, cost: distance };
+    const distance = D.get(routeTarget);
+    let path = pathIds.map((id) => g.nodes.get(id));
+    let resultEdges = edges;
+    if (reverseRoute) {
+      path = path.reverse();
+      resultEdges = edges.reverse().map((edge) => ({ ...edge, from: edge.to, to: edge.from }));
+    }
+    if (g.validateEdge && resultEdges.some((edge, i) => !g.validateEdge(path[i], path[i + 1], edge))) return null;
+    return { path, edges: resultEdges, distance, cost: distance };
   }
 
   function projectPath(path, position, opts = {}) {
@@ -254,7 +385,7 @@ window.NavGraph = (function () {
     const m = (x) => `${Math.max(1, Math.round(x))} m`;
 
     const first = P[0], last = P[P.length - 1];
-    const startRoom = first.kind === 'room' && !first.ref.landmark;
+    const startRoom = first.kind === 'door' && !first.ref.landmark;
     const endRoom = last.kind === 'room';
     const s = first.kind === 'room' ? 1 : 0;
     const e = endRoom ? P.length - 2 : P.length - 1;
